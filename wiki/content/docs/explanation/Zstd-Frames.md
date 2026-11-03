@@ -1,6 +1,8 @@
 ---
-title: Frames And Records
+title: Zstd Frames
 weight: 3
+aliases:
+  - /docs/explanation/frames-and-records/
 ---
 
 What a zstd frame records, and how the records of a PowerShell pipeline become one. Source: `src/lib.rs`, `compress`, `Compression`, `CompressZstd::take_record` and `Expansion`; the frame format is RFC 8878, section 3.1.
@@ -13,7 +15,7 @@ zstd data is a sequence of frames. Each frame begins with a header: the magic nu
 - The content size: the length of the content, when the compressor knew it before it began. A frame without it is still whole; the expander learns the length as it goes.
 - The dictionary id: the id of the dictionary the frame was compressed with, when it was one in zstd's format. Zero, or no field at all, means none.
 
-The examples below read those fields out of real frames. They ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, and printed the same in both. First, a function that reads a frame header by the rules of RFC 8878:
+The examples below read those fields out of real frames. They ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both. First, a function that reads a frame header by the rules of RFC 8878:
 
 ```powershell
 function Get-ZstdFrameHeader([byte[]] $Frame) {
@@ -42,7 +44,7 @@ function Get-ZstdFrameHeader([byte[]] $Frame) {
 }
 ```
 
-## One record or many
+## One pipeline record or many
 
 The same 13 bytes, compressed from one record and then piped one byte per record:
 

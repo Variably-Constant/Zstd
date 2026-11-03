@@ -7,7 +7,7 @@ weight: 2
 
 Each file is expanded on its own into a temporary file beside the destination, which is renamed into place only once every frame in the input has expanded and passed its checksum. A file is expanded a mebibyte at a time, unless a frame's window is too large for that, in which case it is written in place (see below). A file that fails gets its own error record, leaves nothing behind, and the rest go on.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths.
 
 ## Some files to expand
 
@@ -34,7 +34,7 @@ web.log.zst     50815
 worker.log.zst  50813
 ```
 
-## One file, written beside itself
+## One file, written to the same folder
 
 Without `-DestinationPath`, the output goes beside the input under its name without `.zst`:
 
@@ -206,7 +206,7 @@ Get-Content .\wide
 hello
 ```
 
-## Data that is not whole
+## Corrupt, truncated or empty data
 
 Every frame the module writes carries a checksum of its content, which libzstd checks as it expands. Here one byte in the middle of a frame is flipped:
 

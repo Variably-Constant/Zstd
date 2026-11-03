@@ -3,9 +3,9 @@ title: Expand-Zstd
 weight: 2
 ---
 
-Expands Zstandard-compressed data from files, or bytes. Source: `src/lib.rs`, `ExpandZstd` and `Expansion`.
+Expands Zstandard-compressed data from files, or bytes. Source: `src/lib.rs`, `ExpandZstd` and `Expansion`. `Get-Help Expand-Zstd -Online` opens this page.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping, except where its output is shown too.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping, except where its output is shown too.
 
 ## Syntax
 
@@ -48,6 +48,7 @@ A frame expanded a mebibyte at a time is checked before libzstd sees it: without
 | Type | `System.String[]` |
 | Parameter sets | `Path`, `PathDictionary`: mandatory, position 0 |
 | Pipeline input | no |
+| Wildcards | accepted, which `Get-Help` reports |
 | Validation | not null or empty |
 | Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value; `ZstdInputNotFound` for a value that names nothing or whose wildcards match nothing; `ZstdPathNotResolved` for a path the session cannot resolve; `ZstdInputIsDirectory` for a folder; `ZstdReadFailed` for a file that cannot be opened or read; `ZstdNoDestination` for a file not named `.zst`, without `-DestinationPath` |
 
@@ -76,7 +77,7 @@ The files to expand, each named exactly as written, wildcard characters included
 | Default | none: each file is written beside itself under its name without `.zst` |
 | Refused with | `ZstdDestinationExists` for a file that exists, without `-Force`; `ZstdDestinationIsDirectory` where a folder stands in place of the file; `ZstdDestinationReused` for a second input to one file; `ZstdNoDestination` for a folder given for a file not named `.zst`; `ZstdPathNotResolved` for a path the session cannot resolve to one path; `ZstdWriteFailed` when the file cannot be written |
 
-Where to write. An existing folder receives each file under its name without `.zst`. Any other path names one file, which only the first input of the command may take; a later input is refused with `ZstdDestinationReused`.
+Where to write. An existing folder receives each file under its name without `.zst`. Any other path names one file, which only the first input of the command may take; a later input is refused with `ZstdDestinationReused`. `$null` is taken as no `-DestinationPath`.
 
 ### -InputObject
 

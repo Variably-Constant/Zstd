@@ -7,7 +7,7 @@ weight: 3
 
 On bytes, each cmdlet writes one `byte[]` to the pipeline when the pipeline ends. The input stays in memory as it arrives, and so does the output until it is written.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, and printed the same in both.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both.
 
 ## Text
 
@@ -80,7 +80,7 @@ $bytes | Compress-Zstd      3000         23
 3000
 ```
 
-A single record is compressed in one piece, without being copied, and its frame's header records the content size. From a second record on, each record is fed to libzstd as it arrives; that frame begins before its length is known, so its header holds no content size. [Frames And Records](Frames-And-Records.md) reads both headers.
+A single record is compressed in one piece, without being copied, and its frame's header records the content size. From a second record on, each record is fed to libzstd as it arrives; that frame begins before its length is known, so its header holds no content size. [Zstd Frames](Zstd-Frames.md) reads both headers.
 
 Several arrays piped together are joined in order into one frame:
 

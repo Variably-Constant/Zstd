@@ -5,10 +5,11 @@ weight: 1
 
 From installing the module to a compressed file and back, and then the same with bytes in memory, in PowerShell 7 or Windows PowerShell 5.1. Source: `src/lib.rs`, and the module manifest and `Zstd.psm1` that cargo-pwrs writes from `Cargo.toml`.
 
-## What it runs on
+## Requirements
 
 - Windows PowerShell 5.1, or PowerShell 7.4 or later. On an earlier PowerShell 7 the import stops with a message saying the module needs 7.4 or later.
-- Windows x64 or Arm64: the module carries a native library for each, `win-x64` and `win-arm64`.
+- In Windows PowerShell 5.1, Zstd cannot share a session with a module built with PoWerRuSt 0.8.0 or earlier, such as SecureFetch 0.1.0. Whichever of the two is imported second fails to import. Update the other module to a release built with PoWerRuSt 1.0.0, such as SecureFetch 0.2.0, or use PowerShell 7, which imports them in either order.
+- Windows x64 or Arm64: the module has a native library for each, `win-x64` and `win-arm64`.
 - Nothing else: libzstd and the C runtime are compiled into the module, so no Visual C++ Redistributable is needed.
 
 ## Install
@@ -30,8 +31,8 @@ Get-Command -Module Zstd
 ```text
 CommandType     Name                                               Version    Source
 -----------     ----                                               -------    ------
-Cmdlet          Compress-Zstd                                      0.1.0      Zstd
-Cmdlet          Expand-Zstd                                        0.1.0      Zstd
+Cmdlet          Compress-Zstd                                      0.2.0      Zstd
+Cmdlet          Expand-Zstd                                        0.2.0      Zstd
 Cmdlet          New-ZstdDictionary                                 0.1.0      Zstd
 ```
 
@@ -111,11 +112,11 @@ $packed.Length
 hello, zstd
 ```
 
-Eleven bytes became 24, since a frame carries a header and a checksum around its data: compression pays off on data with repetition in it, like the log above. [Frames And Records](Frames-And-Records.md) takes a frame apart.
+Eleven bytes became 24, since a frame carries a header and a checksum around its data: compression pays off on data with repetition in it, like the log above. [Zstd Frames](Zstd-Frames.md) takes a frame apart.
 
-## Help at the prompt
+## Built-in help
 
-Each cmdlet carries its help, written from the same source as the reference pages, with examples:
+Each cmdlet has its help, written from the same source as the reference pages, with examples:
 
 ```powershell
 (Get-Help Compress-Zstd).Synopsis
@@ -131,7 +132,9 @@ Compress-Zstd -Path .\app.log -DestinationPath .\app.log.zst -Level 19 -Threads 
 $packed = Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('hello'))
 ```
 
-## Next
+`Get-Help Compress-Zstd -Online` opens the cmdlet's reference page in this wiki, in a browser.
+
+## Next steps
 
 - Compress and expand many files at once: [How To Compress Files](How-To-Compress-Files.md) and [How To Expand Files](How-To-Expand-Files.md).
 - Work with bytes in memory: [How To Compress Bytes](How-To-Compress-Bytes.md).

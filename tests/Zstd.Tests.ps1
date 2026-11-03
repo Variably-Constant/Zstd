@@ -48,6 +48,28 @@ BeforeAll {
     }
 }
 
+Describe 'The commands as Get-Command and Get-Help show them' {
+    It '<Name> names its wiki reference page for Get-Help -Online' -ForEach @(
+        @{ Name = 'Compress-Zstd'; Page = 'compress-zstd' }
+        @{ Name = 'Expand-Zstd'; Page = 'expand-zstd' }
+        @{ Name = 'New-ZstdDictionary'; Page = 'new-zstddictionary' }
+    ) {
+        (Get-Command $Name).HelpUri | Should -BeExactly "https://variably-constant.github.io/Zstd/docs/reference/$Page/"
+    }
+
+    It '<Name> marks -Path as taking wildcards and -LiteralPath as not' -ForEach @(
+        @{ Name = 'Compress-Zstd' }
+        @{ Name = 'Expand-Zstd' }
+        @{ Name = 'New-ZstdDictionary' }
+    ) {
+        $parameters = (Get-Command $Name).Parameters
+        @($parameters['Path'].Attributes | Where-Object { $_ -is [System.Management.Automation.SupportsWildcardsAttribute] }).Count | Should -Be 1
+        @($parameters['LiteralPath'].Attributes | Where-Object { $_ -is [System.Management.Automation.SupportsWildcardsAttribute] }).Count | Should -Be 0
+        (Get-Help $Name -Parameter Path).globbing | Should -Be 'true'
+        (Get-Help $Name -Parameter LiteralPath).globbing | Should -Be 'false'
+    }
+}
+
 Describe 'Compress-Zstd and Expand-Zstd on files' {
     BeforeAll {
         # About 3.3 MB, so each stream runs through several 1 MiB chunks:
@@ -131,6 +153,17 @@ Describe 'Compress-Zstd and Expand-Zstd on files' {
         [System.IO.File]::Copy($packed, (Join-Path $elsewhere 'APP.LOG.ZST'))
         Expand-Zstd -Path (Join-Path $elsewhere 'APP.LOG.ZST')
         (Get-FileHash -LiteralPath (Join-Path $elsewhere 'APP.LOG') -Algorithm SHA256).Hash | Should -Be $script:sourceHash
+    }
+
+    It 'takes -DestinationPath $null as no -DestinationPath, on both cmdlets' {
+        $folder = Join-Path $TestDrive 'null-destination'
+        $null = New-Item -ItemType Directory -Path $folder
+        $source = Join-Path $folder 'app.log'
+        [System.IO.File]::Copy($script:source, $source)
+        (Compress-Zstd -Path $source -DestinationPath $null -PassThru).FullName | Should -Be (Join-Path $folder 'app.log.zst')
+        Remove-Item -LiteralPath $source
+        (Expand-Zstd -Path (Join-Path $folder 'app.log.zst') -DestinationPath $null -PassThru).FullName | Should -Be $source
+        (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash | Should -Be $script:sourceHash
     }
 
     It 'refuses to expand a file not named .zst without -DestinationPath, and expands it with one' {

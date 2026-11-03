@@ -7,9 +7,9 @@ What a failure looks like, and how a script collects, stops on, or acts on one. 
 
 Every failure the module reports is an error record with an id of its own and a category, listed in the [Error Reference](Error-Reference.md). A failure on one file is a non-terminating error: the command reports it and goes on with the next file. A dictionary that cannot be loaded is reported once, before any input is read, and the command then does nothing more.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths.
 
-## Collecting errors while the rest goes on
+## Collecting errors and continuing
 
 `-ErrorVariable` collects the command's error records; `-ErrorAction SilentlyContinue` keeps them off the screen. Of three files, the missing one fails and the other two are written:
 
@@ -29,7 +29,7 @@ b.txt.zst     19
 1
 ```
 
-## What a record carries
+## What an error record contains
 
 The id is the first part of `FullyQualifiedErrorId`. The target is the path the record is about; records about bytes on the pipeline have none:
 
@@ -65,7 +65,7 @@ ResourceExists
 'C:\Temp\zstd-docs\out\a.txt.zst' already exists. Use -Force to replace it.
 ```
 
-## Acting on the id
+## Acting on the error id
 
 The id says what went wrong without parsing the message. Here files already compressed are left alone, and anything else is raised again:
 
@@ -88,7 +88,7 @@ kept the existing C:\Temp\zstd-docs\out\a.txt.zst
 kept the existing C:\Temp\zstd-docs\out\b.txt.zst
 ```
 
-## Refusals from PowerShell's binder
+## Errors from parameter binding
 
 Some arguments never reach the cmdlet. PowerShell's parameter binder checks the declared ranges and parameter sets first, and its errors carry its own ids. An argument out of range ends the command:
 

@@ -7,9 +7,9 @@ From a checkout of the repository to a module folder that imports in PowerShell 
 
 ## What the build needs
 
-- Windows x64 or Arm64. A build makes the native library for the machine it runs on, `win-x64` or `win-arm64`. The module has been built and its suite run on x64, as [Where It Has Been Run](Where-It-Has-Been-Run.md) reports, and on Arm64 by the repository's CI; the package joins the two module folders with `cargo pwrs merge`.
+- Windows x64 or Arm64. A build makes the native library for the machine it runs on, `win-x64` or `win-arm64`. The module has been built and its suite run on x64, as [Tested Platforms](Tested-Platforms.md) reports, and on Arm64 by the repository's CI; the package joins the two module folders with `cargo pwrs merge`.
 - Rust 1.98 or later with the MSVC toolchain. `Cargo.toml` declares `rust-version = "1.98"`, so Cargo refuses to build the crate, which is written in Rust's 2024 edition, with an older Rust.
-- [PoWerRuSt](https://crates.io/crates/PoWerRuSt) 0.3.0 from crates.io, which `Cargo.toml` names and `Cargo.lock` pins, and cargo-pwrs 0.3.0, the tool of the same release, which `cargo install cargo-pwrs --version 0.3.0 --locked` installs. PWRS's [Getting Started](https://variably-constant.github.io/PWRS/docs/tutorials/getting-started/) lists what cargo-pwrs needs beside Rust.
+- [PoWerRuSt](https://crates.io/crates/PoWerRuSt) 1.0.0 from crates.io, which `Cargo.toml` names and `Cargo.lock` pins, and cargo-pwrs 1.0.0, the tool of the same release, which `cargo install cargo-pwrs --version 1.0.0 --locked` installs. PWRS's [Getting Started](https://variably-constant.github.io/PWRS/docs/tutorials/getting-started/) lists what cargo-pwrs needs beside Rust.
 - On x64, LLVM's `clang-cl` on `PATH`, which `.cargo/config.toml` names as the C compiler of libzstd. The Arm64 build uses the toolchain's own C compiler.
 
 ## Build
@@ -17,7 +17,7 @@ From a checkout of the repository to a module folder that imports in PowerShell 
 From the repository's root:
 
 ```text
-cargo install cargo-pwrs --version 0.3.0 --locked
+cargo install cargo-pwrs --version 1.0.0 --locked
 cargo pwrs build --release
 ```
 
@@ -27,7 +27,7 @@ The module folder is `target\pwrs\Zstd`, under `CARGO_TARGET_DIR` when that is s
 
 `cargo pwrs test --release` runs the Rust unit tests, builds the module, and runs `tests/Zstd.Tests.ps1` in both hosts; see [How To Run The Tests](How-To-Run-The-Tests.md).
 
-## Import the folder
+## Import the built module
 
 ```powershell
 Import-Module .\target\pwrs\Zstd\Zstd.psd1
@@ -37,8 +37,8 @@ Get-Command -Module Zstd
 ```text
 CommandType     Name                                               Version    Source
 -----------     ----                                               -------    ------
-Cmdlet          Compress-Zstd                                      0.1.0      Zstd
-Cmdlet          Expand-Zstd                                        0.1.0      Zstd
+Cmdlet          Compress-Zstd                                      0.2.0      Zstd
+Cmdlet          Expand-Zstd                                        0.2.0      Zstd
 Cmdlet          New-ZstdDictionary                                 0.1.0      Zstd
 ```
 

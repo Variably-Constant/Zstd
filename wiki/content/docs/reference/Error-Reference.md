@@ -9,7 +9,7 @@ The id is the first part of the error record's `FullyQualifiedErrorId`; the seco
 
 Every error is non-terminating, reported for one file or for the pipeline's bytes while the command goes on, except `ZstdInputNotBytes`, which ends the command. A dictionary that cannot be loaded is reported once, before any input is read, and the command then does nothing more.
 
-## The ids
+## Error ids
 
 | Id | Category | Cmdlets | Raised when |
 |---|---|---|---|
@@ -34,7 +34,7 @@ Every error is non-terminating, reported for one file or for the pipeline's byte
 | `ZstdOutOfMemory` | ResourceUnavailable | all three | Memory for the bytes, the output, a sample or a dictionary cannot be allocated. |
 | `ZstdThreadsInvalid` | InvalidArgument | `Compress-Zstd` | `-Threads` is not a thread count. The parameter's range, 0 to 256, refuses such values first. |
 
-## The messages
+## Error messages
 
 Each message names the path involved, or "the input" and "the output" for bytes on the pipeline. Text in angle brackets is filled in; libzstd's reasons are its own words, such as `Restored data doesn't match checksum`.
 

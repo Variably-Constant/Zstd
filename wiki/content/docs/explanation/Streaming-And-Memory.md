@@ -21,22 +21,22 @@ The pages of a mapped file count toward the process's working set while they are
 
 Each output file is written first to a temporary file beside its destination, in the same folder so that the last step is a rename on one volume. Only when the output is complete, and for `Expand-Zstd` only when every frame has expanded and passed its checksum, is the temporary file renamed onto the destination; one written in place is flushed to disk first, and one written a mebibyte at a time is left to Windows to write. A failure or a stop removes the temporary file instead. So a destination either holds a complete result or is left as it was: with `-Force`, the file already there survives a failed or stopped run unchanged. The Pester suite stops both cmdlets partway through a file and checks exactly that.
 
-## What it costs, measured
+## Measured memory use
 
 `tests/LargeFile.Gate.ps1` ran a 5 GiB file of real data, the files under `C:\Windows\System32` concatenated, and its first 1 GiB through both cmdlets in both hosts, each command in a process of its own. It ran on Windows 11 Pro 10.0.26200 on an AMD Ryzen 9 7900X, beside other work, and every expansion matched its source byte for byte. Each process's peak commit above what the host held after importing the module, with its peak working set in parentheses, in MB (10^6 bytes):
 
 | Command | Windows PowerShell 5.1, 1 GiB | 5.1, 5 GiB | PowerShell 7.6, 1 GiB | 7.6, 5 GiB |
 |---|---|---|---|---|
-| `Compress-Zstd`, level 3, on the calling thread | 3.0 (1164) | 11.3 (5459) | 3.9 (1173) | 12.6 (5460) |
-| `Expand-Zstd` of that output | 2.9 (93) | 2.9 (92) | 4.2 (102) | 3.9 (97) |
-| `Compress-Zstd -Level 19 -Threads 8` | 1392.1 (2369) | 1400.7 (6783) | 1393.0 (2374) | 1401.5 (6758) |
-| `Expand-Zstd` of that output | 9.3 (99) | 9.4 (99) | 10.2 (104) | 10.3 (107) |
+| `Compress-Zstd`, level 3, on the calling thread | 3.1 (1206) | 11.9 (5502) | 4.0 (1172) | 12.5 (5466) |
+| `Expand-Zstd` of that output | 2.8 (134) | 2.7 (135) | 4.0 (100) | 4.1 (100) |
+| `Compress-Zstd -Level 19 -Threads 8` | 1392.6 (2412) | 1401.2 (6784) | 1393.0 (2375) | 1401.4 (6764) |
+| `Expand-Zstd` of that output | 9.2 (141) | 9.2 (141) | 10.2 (107) | 10.2 (108) |
 
-At level 3 on the calling thread, compressing committed 3 to 4 MB above the host on 1 GiB and 11 to 13 MB on 5 GiB: what grows with the file is the map's page tables, 2 MB for each GiB mapped. Compressing at level 19 with 8 worker threads committed about 1.4 GB on either size: libzstd's worker threads copy their input into buffers of their own, sized by the level's window and the number of workers. Expanding, a mebibyte at a time, committed 3 to 4 MB for the level 3 output and 9 to 10 MB for the level 19 output, whose window is 8 MiB, on either size. The working set grew with the file only when compressing, to about 5.5 GB at level 3 and 6.8 GB at level 19 for 5 GiB, since the pages of a map count in it while they are in use; expanding kept it at 107 MB or less.
+At level 3 on the calling thread, compressing committed 3 to 4 MB above the host on 1 GiB and 12 to 13 MB on 5 GiB: what grows with the file is the map's page tables, 2 MB for each GiB mapped. Compressing at level 19 with 8 worker threads committed about 1.4 GB on either size: libzstd's worker threads copy their input into buffers of their own, sized by the level's window and the number of workers. Expanding, a mebibyte at a time, committed 3 to 4 MB for the level 3 output and 9 to 10 MB for the level 19 output, whose window is 8 MiB, on either size. The working set grew with the file only when compressing, to about 5.5 GB at level 3 and 6.8 GB at level 19 for 5 GiB, since the pages of a map count in it while they are in use; expanding kept it at 141 MB or less.
 
-The level 3 output was 415617774 bytes from 1 GiB and 1989226526 from 5 GiB; the level 19 output was 343565437 and 1613033180.
+The level 3 output was 423498057 bytes from 1 GiB and 1953238475 from 5 GiB; the level 19 output was 343322498 and 1573802170.
 
-### Mapped against a mebibyte at a time, timed
+### Speed of mapped files against 1 MiB reads
 
 `Compress-Zstd` and `Expand-Zstd` ran file to file on a 5 GiB file built as above, in this module, which compresses from a map of the file and expands it a mebibyte at a time, and in a module that read and wrote every file a mebibyte at a time: at level 3 on the calling thread and at level 19 with 8 worker threads, in both hosts, 7 rounds, one process for each module in each round, in an order rotated by round. Both modules compiled libzstd with MSVC's cl.exe. It ran on Windows 11 Pro 10.0.26200 on an AMD Ryzen 9 7900X, whatever else the machine was doing, with the load outside the run sampled every 5 seconds: the median of the rounds' medians was 4.7 cores busy in Windows PowerShell 5.1 and 6.2 to 7.5 in PowerShell 7.6, with single readings up to 23. Medians in MB (10^6 bytes) of the file per second, and the median of each round's ratio, this module over the other, with the least and the most of the 7:
 
@@ -56,35 +56,37 @@ Compressing from the map read 8 to 12% faster by the median on the calling threa
 - libzstd's share, from libzstd's own estimates: to compress, the context on the calling thread, or each worker's context with the buffers libzstd shares among them, at the level and for the size of the input; to expand a mebibyte at a time, what a frame's window takes, from the frame's header; to expand in place, into a file or a `byte[]`, its context and a block of input, and no window.
 - a dictionary: the command's copy of its bytes, and libzstd's own digest of it.
 - the page tables of a mapped file: 4 KB for each 2 MiB of it, and one more, since a map need not start on a 2 MiB boundary. A file whose map does not fit is not mapped: `Compress-Zstd` reads it a mebibyte at a time, as when Windows will not map it, and says so on the verbose stream, and `Expand-Zstd` does not write it in place.
-- the command's own share: its buffers, at most a mebibyte of input and one of output, and 2 MiB for what the host commits while the command runs; and with worker threads, 1 MiB for each, for its stack and its job's own state beyond libzstd's sizes.
+- the command's own share: its buffers, at most a mebibyte of input and one of output, and 2 MiB for what the host commits while the command runs; and with worker threads, 1 MiB for each, for its stack and its job's own state beyond libzstd's sizes. Windows PowerShell 5.1 also commits 3 to 4 MB of its own once, about 10 seconds after its process starts, whatever runs in it. No estimate counts that, so the process running a command across that moment in a new Windows PowerShell 5.1 session commits that much more than the estimate counts.
 - on bytes, the result: counted once when the bytes are one record whose frames all record their content size, since libzstd expands them straight into the `byte[]` written; otherwise counted twice, since it is held in memory as it is built and again as the `byte[]` written.
 
 `Compress-Zstd` fits the work to the budget before any work starts. It takes as many of the `-Threads` worker threads as fit, writes a warning when that is fewer than asked for, and is refused with `ZstdBudgetTooSmall` when the calling thread, or one worker, does not fit. On bytes, a single `byte[]` counts its frame at its largest, libzstd's bound for its length, and a longer pipeline's frame, whose length is not known ahead, stops the command with `ZstdBudgetTooSmall` when it outgrows what the rest leaves. A file is mapped when the calling thread, or at least one worker, fits the budget with the map's page tables counted, and is otherwise read a mebibyte at a time and fitted again without them; when neither fits, `ZstdBudgetTooSmall` names the smaller need of the two.
 
 `Expand-Zstd` checks each frame it expands a mebibyte at a time before libzstd sees it. A file with a frame whose window does not fit is written in place, when every frame in it records its content size and what that takes fits: the page tables of both files' maps, libzstd's context and a block of input, the dictionary and the command's own share. It then takes no window, so its frames are not held to the budget. Otherwise the frame is refused with `ZstdWindowTooLarge`. On bytes, a first record whose frames all record their content size is checked once, before libzstd sees it: its result, counted once, with libzstd's context, a block of input, the dictionary and the command's own share, is refused with `ZstdBudgetTooSmall` when it does not fit, and a frame of any window in it is expanded, since libzstd keeps no window for it. Bytes fed to libzstd as they arrive are checked frame by frame: a frame whose window does not fit is refused the same way as in a file, a frame whose header records a result that will not fit is refused with `ZstdBudgetTooSmall`, and a result that outgrows the budget stops the command with it. A dictionary is counted whichever way a file or bytes are expanded.
 
-### How close the estimates come
+### How accurate the estimates are
 
-Each case below compressed the start of a 5 GiB file built as the one above, in a fresh process of each host, with `-MaxMemory` at its largest, so that the verbose stream reported the estimate and nothing was held back. The process recorded its commit before the command and the peak commit Windows keeps for it, and ran nothing else while the command did. The module compiled libzstd with clang-cl. It ran on Windows 11 Pro 10.0.26200 on an AMD Ryzen 9 7900X, beside other work that kept the processors 41 to 97% busy as each case began. In MB (10^6 bytes):
+Each case below compressed the start of a 5 GiB file built as the one above, in a fresh process of each host, with `-MaxMemory` at its largest, so that the verbose stream reported the estimate and nothing was held back. The command began 12 seconds after its process started, after the 3 to 4 MB Windows PowerShell 5.1 commits of its own. The process recorded its commit before the command and the peak commit Windows keeps for it, read as soon as the command returned, and ran nothing else while the command did. The module compiled libzstd with clang-cl. It ran on Windows 11 Pro 10.0.26200 on an AMD Ryzen 9 7900X, beside other work that kept the processors 7 to 83% busy as each case began. In MB (10^6 bytes):
 
 | Level | Worker threads | Input | Estimate | Peak above the host, 5.1 | Peak above the host, 7.6 |
 |---|---|---|---|---|---|
-| 3 | 0 | 64 MiB | 5.8 | 2.7 | 1.1 |
-| 3 | 1 | 64 MiB | 73.9 | 44.7 | 51.7 |
-| 3 | 8 | 64 MiB | 182.8 | 161.2 | 140.8 |
-| 3 | 24 | 192 MiB | 489.6 | 259.0 | 461.3 |
-| 19 | 0 | 64 MiB | 89.7 | 86.7 | 86.0 |
-| 19 | 1 | 64 MiB | 292.2 | 254.9 | 256.4 |
-| 19 | 8 | 256 MiB | 1333.3 | 1325.1 | 1323.6 |
-| 19 | 24 | 768 MiB | 3790.1 | 3770.6 | 3769.4 |
-| 22 | 0 | 128 MiB | 744.2 | 742.5 | 740.9 |
-| 22 | 1 | 512 MiB | 3700.8 | 3636.6 | 3635.0 |
-| 22 | 8 | 4 GiB | 17832.8 | 17317.5 | 17314.9 |
+| 3 | 0 | 64 MiB | 5.8 | 2.6 | 1.6 |
+| 3 | 1 | 64 MiB | 73.9 | 44.6 | 43.7 |
+| 3 | 8 | 64 MiB | 182.8 | 141.4 | 140.7 |
+| 3 | 24 | 192 MiB | 489.6 | 278.3 | 316.7 |
+| 19 | 0 | 64 MiB | 89.7 | 86.7 | 86.2 |
+| 19 | 1 | 64 MiB | 292.2 | 254.8 | 254.4 |
+| 19 | 8 | 256 MiB | 1333.3 | 1324.9 | 1324.7 |
+| 19 | 24 | 768 MiB | 3790.1 | 3685.1 | 3770.6 |
+| 22 | 0 | 128 MiB | 744.2 | 742.6 | 742.0 |
+| 22 | 1 | 512 MiB | 3700.8 | 3636.6 | 3635.5 |
+| 22 | 8 | 4 GiB | 17832.8 | 17317.5 | 17308.2 |
 | 22 | 24 | 5 GiB | 29401.4 | 28757.9 | 28756.1 |
 
-Every peak stayed within its estimate: at levels 19 and 22 at 0.87 to 0.998 of it, and at level 3 at 0.19 to 0.94. Each case ran once in each host, and at level 3 the two hosts' peaks for one case differ by as much as 202.4 MB. The estimates count the most libzstd can hold at once, such as an output buffer for every job its table of jobs holds, and the command's own share of 4 MiB, which weighs most in the smallest.
+The 5 GiB row is 0.1.0's, measured from the start of its process: 0.1.0 compiles the same libzstd 1.5.7 and gives the same estimates, and the other level 22 rows of the two releases differ by 0.15% at most.
 
-## Windows when expanding
+Every peak stayed within its estimate: at levels 19 and 22 at 0.87 to 0.998 of it, and at level 3 at 0.28 to 0.77. Each case ran once in each host, and the two hosts' peaks for one case differ by as much as 85.5 MB, at level 19 with 24 worker threads. The estimates count the most libzstd can hold at once, such as an output buffer for every job its table of jobs holds, and the command's own share of 4 MiB, which weighs most in the smallest.
+
+## Window size when expanding
 
 A frame expanded a mebibyte at a time needs a window as large as its header asks for. Without `-MaxMemory`, libzstd's own limit applies: a window of up to 128 MiB, which covers every level this module offers, the largest window of which, at level 22, is 128 MiB. A file with a larger window is written in place when every frame in it records its content size, and needs no window then; otherwise the frame is refused with `ZstdWindowTooLarge` before libzstd sees it, and the message names the `-MaxMemory` that lets it. Bytes whose frames record their content size are expanded straight into their `byte[]` and need no window either. With `-MaxMemory`, the budget decides, up to 2 GiB, the largest window libzstd expands at all.
 

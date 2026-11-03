@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pwrs::prelude::*;
-use zstd::zstd_safe::{self, zstd_sys, CParameter, DParameter, InBuffer, OutBuffer};
+use zstd::zstd_safe::{self, zstd_sys, DParameter, InBuffer, OutBuffer};
 
 /// The bytes a file operation reads or writes per step. The pipeline's
 /// stop flag is checked once per step.
@@ -77,9 +77,9 @@ const ONE_THREAD_UP_TO: u64 = 512 << 10;
 
 /// The command's own share of any one operation, which every estimate
 /// counts: its buffers, a chunk of input and a chunk of output at most,
-/// and 2 MiB for what the host commits while the command runs. Every
-/// peak measured in PowerShell 7.6 and Windows PowerShell 5.1 stayed
-/// within the estimates this is part of.
+/// and 2 MiB for what the host commits while the command runs. Not
+/// counted: the 3 to 4 MB that Windows PowerShell 5.1 commits of its own
+/// once, about 10 s after its process starts.
 const OWN_SHARE: u64 = 2 * CHUNK as u64 + (2 << 20);
 
 /// What each worker thread takes beyond libzstd's sizes, its stack and
@@ -715,45 +715,110 @@ fn expand<R: Read, W: Output>(input: &mut R, output: W, dictionary: Option<&Dict
 /// short of a block until it is told to end.
 fn compress_stable<W: Write>(input: &[u8], mut output: W, settings: Settings, dictionary: Option<&Dictionary>, stopping: &dyn Fn() -> bool) -> Result<bool, Failure> {
     use zstd_sys::ZSTD_EndDirective::{ZSTD_e_continue, ZSTD_e_end};
-    let codec = |code: usize| Failure::Codec(libzstd_error(code));
-    let mut context = zstd_safe::CCtx::try_create().ok_or_else(|| Failure::Write(io::Error::new(io::ErrorKind::OutOfMemory, "libzstd could not allocate a compression context")))?;
-    context.set_parameter(CParameter::CompressionLevel(settings.level)).map_err(codec)?;
-    context.set_parameter(CParameter::ChecksumFlag(true)).map_err(codec)?;
-    context.set_parameter(CParameter::StableInBuffer(true)).map_err(codec)?;
+    use zstd_sys::ZSTD_cParameter::{ZSTD_c_checksumFlag, ZSTD_c_compressionLevel, ZSTD_c_experimentalParam9 as ZSTD_c_stableInBuffer, ZSTD_c_nbWorkers};
+    let mut context = StableContext::new().ok_or_else(|| Failure::Write(io::Error::new(io::ErrorKind::OutOfMemory, "libzstd could not allocate a compression context")))?;
+    context.set(ZSTD_c_compressionLevel, settings.level)?;
+    context.set(ZSTD_c_checksumFlag, 1)?;
+    context.set(ZSTD_c_stableInBuffer, 1)?;
     if settings.threads > 0 {
-        context.set_parameter(CParameter::NbWorkers(settings.threads)).map_err(codec)?;
+        let threads = i32::try_from(settings.threads).map_err(|e| Failure::Codec(io::Error::new(io::ErrorKind::InvalidInput, e)))?;
+        context.set(ZSTD_c_nbWorkers, threads)?;
     }
-    context.load_dictionary(Dictionary::bytes_of(dictionary)).map_err(codec)?;
-    context.set_pledged_src_size(Some(input.len() as u64)).map_err(codec)?;
+    context.load_dictionary(Dictionary::bytes_of(dictionary))?;
+    context.pledge(input.len() as u64)?;
     let mut chunk = Vec::new();
     chunk.try_reserve_exact(CHUNK).map_err(|e| Failure::Write(io::Error::new(io::ErrorKind::OutOfMemory, e)))?;
     chunk.resize(CHUNK, 0);
-    let mut offered = 0;
-    let mut consumed = 0;
+    // One buffer for the whole frame: the same start, a size grown by a
+    // chunk at a time, and the position libzstd leaves, as a stable input
+    // must be.
+    let mut buffer = zstd_sys::ZSTD_inBuffer { src: input.as_ptr().cast(), size: 0, pos: 0 };
     loop {
         if stopping() {
             return Ok(false);
         }
-        offered = input.len().min(offered + CHUNK);
-        let last = offered == input.len();
-        // The same buffer each time, grown by a chunk, with the position
-        // where libzstd left it, as a stable input must be.
-        let mut buffer = InBuffer::around(&input[..offered]);
-        buffer.set_pos(consumed);
+        buffer.size = input.len().min(buffer.size + CHUNK);
+        let last = buffer.size == input.len();
         loop {
-            let mut out = OutBuffer::around(&mut chunk[..]);
             let directive = if last { ZSTD_e_end } else { ZSTD_e_continue };
-            let remaining = context.compress_stream2(&mut out, &mut buffer, directive).map_err(codec)?;
-            let produced = out.pos();
+            // SAFETY: `input` is borrowed for the whole of this function,
+            // which drops `context` before it returns, so the bytes
+            // `buffer` covers stay in place and unchanged for every call.
+            let (produced, remaining) = unsafe { context.compress(&mut chunk, &mut buffer, directive) }?;
             output.write_all(&chunk[..produced]).map_err(write_failure)?;
             if last && remaining == 0 {
                 return Ok(true);
             }
-            if !last && buffer.pos() == offered {
+            if !last && buffer.pos == buffer.size {
                 break;
             }
         }
-        consumed = buffer.pos();
+    }
+}
+
+/// A libzstd compression context made through zstd-sys, freed when it is
+/// dropped, for `compress_stable`'s stable input: zstd-safe's `CCtx`
+/// refuses `StableInBuffer(true)`, since it borrows each call's input for
+/// that call alone.
+struct StableContext(std::ptr::NonNull<zstd_sys::ZSTD_CCtx>);
+
+impl StableContext {
+    /// A new context, or `None` when libzstd cannot allocate one.
+    fn new() -> Option<StableContext> {
+        // SAFETY: ZSTD_createCCtx returns a context the caller owns, or null.
+        std::ptr::NonNull::new(unsafe { zstd_sys::ZSTD_createCCtx() }).map(StableContext)
+    }
+
+    /// libzstd's return `code` as a count, or its error.
+    fn checked(code: usize) -> Result<usize, Failure> {
+        if is_error(code) {
+            return Err(Failure::Codec(libzstd_error(code)));
+        }
+        Ok(code)
+    }
+
+    /// Sets one compression parameter, as ZSTD_CCtx_setParameter does.
+    fn set(&mut self, parameter: zstd_sys::ZSTD_cParameter, value: i32) -> Result<(), Failure> {
+        // SAFETY: the context is this value's own, and the call reads only its arguments.
+        Self::checked(unsafe { zstd_sys::ZSTD_CCtx_setParameter(self.0.as_ptr(), parameter, value) }).map(drop)
+    }
+
+    /// Loads `dictionary` into the context, which copies it; an empty one
+    /// loads none.
+    fn load_dictionary(&mut self, dictionary: &[u8]) -> Result<(), Failure> {
+        // SAFETY: libzstd copies the `dictionary.len()` bytes before it returns.
+        Self::checked(unsafe { zstd_sys::ZSTD_CCtx_loadDictionary(self.0.as_ptr(), dictionary.as_ptr().cast(), dictionary.len()) }).map(drop)
+    }
+
+    /// Records that the frame holds exactly `size` bytes, which its header
+    /// then records.
+    fn pledge(&mut self, size: u64) -> Result<(), Failure> {
+        // SAFETY: the context is this value's own, and the call reads only its arguments.
+        Self::checked(unsafe { zstd_sys::ZSTD_CCtx_setPledgedSrcSize(self.0.as_ptr(), size) }).map(drop)
+    }
+
+    /// One ZSTD_compressStream2 call into `out` from its start: the bytes
+    /// it wrote there, and what libzstd has left to flush.
+    ///
+    /// # Safety
+    ///
+    /// The `input.size` bytes from `input.src` must stay readable and
+    /// unchanged from the first call until the context is dropped, and
+    /// every call must give the same `input.src`.
+    unsafe fn compress(&mut self, out: &mut [u8], input: &mut zstd_sys::ZSTD_inBuffer, directive: zstd_sys::ZSTD_EndDirective) -> Result<(usize, usize), Failure> {
+        let mut output = zstd_sys::ZSTD_outBuffer { dst: out.as_mut_ptr().cast(), size: out.len(), pos: 0 };
+        // SAFETY: `output` covers `out`, which libzstd writes up to
+        // `output.pos` before it returns, and the caller keeps `input` in place.
+        let remaining = Self::checked(unsafe { zstd_sys::ZSTD_compressStream2(self.0.as_ptr(), &mut output, input, directive) })?;
+        Ok((output.pos, remaining))
+    }
+}
+
+impl Drop for StableContext {
+    fn drop(&mut self) {
+        // SAFETY: the context is this value's own and is freed once, here;
+        // libzstd waits for its worker threads before freeing it.
+        unsafe { zstd_sys::ZSTD_freeCCtx(self.0.as_ptr()) };
     }
 }
 
@@ -2138,11 +2203,11 @@ fn not_bytes(record: &PsObject, pin_error: &PsError) -> PsError {
 /// Get-ChildItem .\logs -Filter *.log | Compress-Zstd -Level 19
 /// Compress-Zstd -Path .\app.log -DestinationPath .\app.log.zst -Level 19 -Threads 4 -Force
 /// $packed = Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('hello'))
-#[cmdlet(verb = "Compress", noun = "Zstd", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo", "System.Byte[]"])]
+#[cmdlet(verb = "Compress", noun = "Zstd", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo", "System.Byte[]"], help_uri = "https://variably-constant.github.io/Zstd/docs/reference/compress-zstd/")]
 #[derive(Default)]
 pub struct CompressZstd {
     /// The files to compress. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location.
-    #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty)]
+    #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
     /// The files to compress, each named exactly as written, wildcard characters included. A file piped from Get-ChildItem or Get-Item binds here by its PSPath.
     #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, validate_not_null_or_empty)]
@@ -2463,8 +2528,8 @@ impl Cmdlet for CompressZstd {
         if self.file_mode() {
             return self.compress_files(ps);
         }
-        // A $null record binds as a null object, and no -InputObject at all
-        // leaves the parameter unset; both are bytes that never arrived.
+        // A $null record and no -InputObject at all both leave no object
+        // to read: bytes that never arrived.
         match self.input_object.take() {
             Some(record) if !record.is_null() => self.take_record(ps, &record),
             _ => Err(no_input()),
@@ -2510,11 +2575,11 @@ impl Cmdlet for CompressZstd {
 /// Expand-Zstd -Path .\archive\*.zst -DestinationPath .\restored -PassThru
 /// Get-ChildItem .\archive -Filter *.zst | Expand-Zstd -DestinationPath .\restored
 /// $bytes = Expand-Zstd -InputObject $packed
-#[cmdlet(verb = "Expand", noun = "Zstd", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo", "System.Byte[]"])]
+#[cmdlet(verb = "Expand", noun = "Zstd", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo", "System.Byte[]"], help_uri = "https://variably-constant.github.io/Zstd/docs/reference/expand-zstd/")]
 #[derive(Default)]
 pub struct ExpandZstd {
     /// The files to expand. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location.
-    #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty)]
+    #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
     /// The files to expand, each named exactly as written, wildcard characters included. A file piped from Get-ChildItem or Get-Item binds here by its PSPath.
     #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, validate_not_null_or_empty)]
@@ -2806,7 +2871,7 @@ impl Cmdlet for ExpandZstd {
         if self.file_mode() {
             return self.expand_files(ps);
         }
-        // As in CompressZstd::process: a null object or an unset parameter.
+        // As in CompressZstd::process: no object to read.
         match self.input_object.take() {
             Some(record) if !record.is_null() => self.take_record(ps, &record),
             _ => Err(no_input()),
@@ -2937,11 +3002,11 @@ impl Samples {
 /// New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\json.dict
 /// Get-ChildItem .\samples -Filter *.json | New-ZstdDictionary -DestinationPath .\json.dict
 /// New-ZstdDictionary -Path .\logs\*.log -DestinationPath .\logs.dict -MaxSize 65536 -Force -PassThru
-#[cmdlet(verb = "New", noun = "ZstdDictionary", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo"])]
+#[cmdlet(verb = "New", noun = "ZstdDictionary", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo"], help_uri = "https://variably-constant.github.io/Zstd/docs/reference/new-zstddictionary/")]
 #[derive(Default)]
 pub struct NewZstdDictionary {
     /// The sample files, each one sample. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location.
-    #[param(mandatory, position = 0, set = "Path", validate_not_null_or_empty)]
+    #[param(mandatory, position = 0, set = "Path", validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
     /// The sample files, each one sample, named exactly as written, wildcard characters included. A file piped from Get-ChildItem or Get-Item binds here by its PSPath.
     #[param(mandatory, set = "LiteralPath", literal_path, validate_not_null_or_empty)]

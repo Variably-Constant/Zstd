@@ -17,22 +17,19 @@ It exits 0 with no warnings.
 
 ## Unit tests and the Pester suite
 
-The suite runs on Pester 6.2.0. Windows ships Pester 3.4.0, which it does not run on, so save Pester 6.2.0 where the test runner looks for it, once:
-
 ```text
-Save-Module -Name Pester -RequiredVersion 6.2.0 -Path .\target\pester
 cargo pwrs test --release
 ```
 
-`cargo pwrs` here is cargo-pwrs 0.3.0, installed as [Building From Source](Building-From-Source.md) sets it up. It runs the Rust unit tests in `src/lib.rs`, builds the module, and runs `tests/Zstd.Tests.ps1` in PowerShell 7 and then in Windows PowerShell 5.1, with `PWRS_MODULE` naming the module folder. Each host prints a line such as `pwrs pester host=7.6.6 pester=6.2.0 passed=<n> failed=<n>`, and a failing host ends the run. The runner loads Pester from `PWRS_PESTER_PATH` when it is set, else from `target\pester\Pester` when that folder exists, else from the host's module path. The result lines from the run:
+`cargo pwrs` here is cargo-pwrs 1.0.0, installed as [Building From Source](Building-From-Source.md) sets it up. It runs the Rust unit tests in `src/lib.rs`, builds the module, and runs `tests/Zstd.Tests.ps1` in PowerShell 7 and then in Windows PowerShell 5.1, with `PWRS_MODULE` naming the module folder. Both hosts run the suite under Pester 6.2.0, which cargo-pwrs fetches into its toolchain the first time, so nothing is installed first; `PWRS_PESTER_PATH`, when set, names another Pester to run under instead. Each host prints a line such as `pwrs pester host=7.6.9 pester=6.2.0 passed=<n> failed=<n>`, and a failing host ends the run. The result lines from the run:
 
 ```text
-test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.96s
-Tests Passed: 87, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
-pwrs pester host=7.6.6 pester=6.2.0 passed=87 failed=0
-Tests Passed: 87, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
-pwrs pester host=5.1.26100.9444 pester=6.2.0 passed=87 failed=0
-pwrs: surface check: every cmdlet ran, every pipeline parameter took a record, every ShouldProcess asked
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.45s
+Tests Passed: 94, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
+pwrs pester host=7.6.9 pester=6.2.0 passed=94 failed=0
+Tests Passed: 94, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
+pwrs pester host=5.1.26100.9711 pester=6.2.0 passed=94 failed=0
+pwrs: surface check: every cmdlet ran, every pipeline parameter took a record, every ShouldProcess cmdlet called should_process
 ```
 
 Four of the Pester tests stop a command partway: `Compress-Zstd` and `Expand-Zstd` on a file, once with `-Force` over an existing file, and `New-ZstdDictionary` while it trains. Each checks that no partial output is left, and that a file already at the destination is unchanged.
@@ -57,4 +54,4 @@ The peaks themselves are in [Streaming And Memory](Streaming-And-Memory.md).
 
 ## In CI
 
-`.github/workflows/ci.yml` runs the same steps on a `windows-latest` and a `windows-11-arm` runner, at every push to main and every pull request: it installs Rust's stable toolchain with clippy, saves Pester 6.2.0 for both hosts and points `PWRS_PESTER_PATH` at it, puts LLVM's `clang-cl` on `PATH` on the x64 runner, installs cargo-pwrs 0.3.0, checks that the committed `Cargo.lock` resolves every dependency, runs clippy with warnings denied, then `cargo pwrs test --release`, checks that the build left `Cargo.lock` as committed, and uploads the module folder it built and tested. The package's `win-arm64` library is the one the `windows-11-arm` job built and tested from the released commit.
+`.github/workflows/ci.yml` runs the same steps on a `windows-latest` and a `windows-11-arm` runner, at every push to main and every pull request: it installs Rust's stable toolchain with clippy, puts LLVM's `clang-cl` on `PATH` on the x64 runner, installs cargo-pwrs 1.0.0, checks that the committed `Cargo.lock` resolves every dependency, runs clippy with warnings denied, then `cargo pwrs test --release`, checks that the build left `Cargo.lock` as committed, and uploads the module folder it built and tested. The package's `win-arm64` library is the one the `windows-11-arm` job built and tested from the released commit.

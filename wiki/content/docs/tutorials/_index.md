@@ -8,5 +8,5 @@ sidebar:
 Learning-oriented walkthroughs.
 
 {{< cards >}}
-  {{< card link="Getting-Started/" title="Getting Started" subtitle="Install the module from the PowerShell Gallery, compress and expand a file in either host, then do the same with bytes in memory." >}}
+  {{< card link="getting-started/" title="Getting Started" subtitle="Install the module from the PowerShell Gallery, compress and expand a file in either host, then do the same with bytes in memory." >}}
 {{< /cards >}}

@@ -3,7 +3,8 @@ name: ci
 # Builds the Zstd module on an x64 and an Arm64 Windows runner from the
 # committed Cargo.lock, runs clippy with warnings denied, and runs cargo
 # pwrs test, which runs the Rust unit tests and then tests\Zstd.Tests.ps1
-# in PowerShell 7 and in Windows PowerShell 5.1. A Pester failure in
+# on the Pester 6.2.0 it fetches, in PowerShell 7 and in Windows
+# PowerShell 5.1. A Pester failure in
 # either host fails that runner's job, and each host's Pester totals are
 # in its log. Each runner uploads the module folder it built and tested;
 # the Gallery package takes its win-arm64 folder from the windows-11-arm
@@ -33,20 +34,12 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - name: Hosts, and Pester 6.2.0 for both of them
+      - name: Hosts
         shell: pwsh
         run: |
           "pwsh $($PSVersionTable.PSVersion) on $([System.Runtime.InteropServices.RuntimeInformation]::FrameworkDescription)"
           powershell -NoProfile -NonInteractive -Command '"Windows PowerShell " + $PSVersionTable.PSVersion'
           rustc -V
-          # Windows ships Pester 3.4.0; the suite runs on Pester 6.2.0, and
-          # PWRS_PESTER_PATH makes both hosts load this copy.
-          $modules = Join-Path $env:RUNNER_TEMP 'modules'
-          $null = New-Item -ItemType Directory -Force -Path $modules
-          Save-PSResource -Name Pester -Version '[6.2.0]' -Repository PSGallery -TrustRepository -Path $modules
-          $pester = Join-Path $modules 'Pester\6.2.0\Pester.psd1'
-          if (-not (Test-Path $pester)) { throw "Pester 6.2.0 was not saved to $pester" }
-          "PWRS_PESTER_PATH=$pester" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: LLVM's clang-cl on PATH, which compiles libzstd for x64
         if: runner.arch == 'X64'
         shell: pwsh
@@ -56,8 +49,8 @@ jobs:
           if (-not (Test-Path $clang)) { throw "clang-cl.exe was not found in $llvm" }
           & $clang --version
           $llvm | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      - name: cargo-pwrs 0.3.0, the release the PoWerRuSt dependency names
-        run: cargo install cargo-pwrs --version 0.3.0 --locked
+      - name: cargo-pwrs 1.0.0, the release the PoWerRuSt dependency names
+        run: cargo install cargo-pwrs --version 1.0.0 --locked
       - name: The committed Cargo.lock resolves every dependency
         shell: pwsh
         run: |

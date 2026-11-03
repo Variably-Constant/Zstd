@@ -7,7 +7,7 @@ Train a dictionary from samples, then compress and expand with it. Source: `src/
 
 A small file compresses poorly on its own, since there is little in it for zstd to find twice. A dictionary holds what files of one kind have in common, trained from samples of them, and both sides load it: the compressor refers into it, and the expander needs the same dictionary to follow those references. [Dictionaries](Dictionaries.md) explains the format and the ids.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping.
 
 ## Samples
 
@@ -48,7 +48,7 @@ users.dict  21971
 
 The number in the last verbose line is the dictionary's id, which every frame compressed with it records.
 
-## What it buys
+## What it saves
 
 One record, compressed without the dictionary and with it:
 
@@ -116,7 +116,7 @@ $packed = Compress-Zstd -InputObject $one -Dictionary $dictionary
 {"id":42,"name":"user42","email":"user42@example.com","role":"reader","active":true,"quota":554}
 ```
 
-## Without the dictionary, or with another
+## A missing or wrong dictionary
 
 A frame compressed with a dictionary names it in its header. Expanding it without that dictionary gets `ZstdDictionaryMismatch`, naming the id the frame needs:
 
@@ -146,7 +146,7 @@ small.dict   4096
 Cannot expand the input: a frame in it needs dictionary 1027205458, and dictionary 1389198831 was given.
 ```
 
-## Any file as raw content
+## Any file as a raw content dictionary
 
 Bytes that do not begin with zstd's dictionary magic number are used as raw content: text the compressor may refer back into, as if it came just before the data. Raw content carries no id, so frames made with it name no dictionary:
 

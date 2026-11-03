@@ -9,7 +9,7 @@ What `-Level` and `-Threads` do to the output of `Compress-Zstd`, and how `-MaxM
 
 `-Threads` takes 0 to 256. The default, 0, compresses on the calling thread. From 1 up, libzstd compresses on that many worker threads of its own.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, and printed the same in both.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both.
 
 ## Sizes by level
 

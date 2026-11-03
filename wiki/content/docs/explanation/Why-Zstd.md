@@ -5,7 +5,7 @@ weight: 1
 
 What the two PowerShell hosts offer for compression, what this module adds, and how fast it runs against a managed port of zstd and the hosts' Deflate. Source: `Cargo.toml`, `.cargo/config.toml`, `src/lib.rs`.
 
-## What the hosts have
+## What PowerShell and .NET offer
 
 PowerShell has no zstd of its own. `Compress-Archive` writes Deflate zip files, and the compression streams in .NET Framework, which Windows PowerShell 5.1 runs on, are Deflate and GZip. The .NET under PowerShell 7 adds Brotli and ZLib streams, and no zstd one.
 
@@ -21,7 +21,7 @@ Get-Command -Name *zstd* | ForEach-Object Name
 
 ```text
 True
-.NET 10.0.12
+.NET 10.0.14
 Compress-Zstd
 Expand-Zstd
 New-ZstdDictionary
@@ -31,7 +31,7 @@ In Windows PowerShell 5.1:
 
 ```text
 True
-.NET Framework 4.8.9345.0
+.NET Framework 4.8.9363.0
 Compress-Zstd
 Expand-Zstd
 New-ZstdDictionary
@@ -45,11 +45,11 @@ The native library is built for the x86-64 baseline with the C runtime linked in
 
 ## What it writes
 
-Every result is one zstd frame, in the format RFC 8878 describes, and every frame carries a checksum of its content, which the expander checks. A file's frame, and the frame for a single `byte[]`, also record the content size in their header. [Frames And Records](Frames-And-Records.md) takes a frame apart.
+Every result is one zstd frame, in the format RFC 8878 describes, and every frame carries a checksum of its content, which the expander checks. A file's frame, and the frame for a single `byte[]`, also record the content size in their header. [Zstd Frames](Zstd-Frames.md) takes a frame apart.
 
 Files are compressed from a map of them and expanded a mebibyte at a time, or in place when a frame's window needs it, and written through a temporary file that becomes the destination only when it is complete, and `-MaxMemory` bounds what a command may commit: [Streaming And Memory](Streaming-And-Memory.md) has the details and the measured cost.
 
-## Against ZstdSharp and Deflate, timed
+## Speed compared with ZstdSharp and Deflate
 
 The cmdlets were timed against ZstdSharp.Port 0.8.8, a managed port of zstd, and against the `DeflateStream` of each host's .NET, on two corpora of 128 MiB: log lines generated from a fixed seed, and 64 DLLs from `C:\Windows\System32` joined end to end. Every arm compressed a corpus and expanded the result, zstd at level 3 and Deflate at its optimal and its fastest level, and the round trip was compared with the corpus byte for byte outside the timed spans.
 

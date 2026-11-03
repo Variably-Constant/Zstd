@@ -3,9 +3,9 @@ title: New-ZstdDictionary
 weight: 3
 ---
 
-Trains a Zstandard dictionary from sample files. Source: `src/lib.rs`, `NewZstdDictionary`, `Samples` and `train`.
+Trains a Zstandard dictionary from sample files. Source: `src/lib.rs`, `NewZstdDictionary`, `Samples` and `train`. `Get-Help New-ZstdDictionary -Online` opens this page.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping, except where its output is shown too.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping, except where its output is shown too.
 
 ## Syntax
 
@@ -38,6 +38,7 @@ The dictionary is in zstd's format: it begins with zstd's dictionary magic numbe
 | Type | `System.String[]` |
 | Parameter sets | `Path`: mandatory, position 0 |
 | Pipeline input | no |
+| Wildcards | accepted, which `Get-Help` reports |
 | Validation | not null or empty |
 | Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value; `ZstdInputNotFound` for a value that names nothing or whose wildcards match nothing; `ZstdPathNotResolved` for a path the session cannot resolve; `ZstdInputIsDirectory` for a folder; `ZstdReadFailed` for a file that cannot be opened or read; `ZstdOutOfMemory` for samples that cannot be held |
 

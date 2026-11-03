@@ -1,8 +1,65 @@
 # Changelog
 
-What changed in each version of the Zstd module. The repository ships as
-a single root commit that is rewritten on every release, so this file is
-the record of what came before it; the commit log is not.
+What changed in each version of the Zstd module. Each release is one
+commit in the repository's history, so the commit log names the versions
+and this file says what changed in each.
+
+## 0.2.0
+
+### Added
+
+- `Get-Help -Online` opens each cmdlet's page in the wiki:
+  `Compress-Zstd`, `Expand-Zstd` and `New-ZstdDictionary` declare it as
+  their `HelpUri`.
+- `-Path` on all three cmdlets is marked `[SupportsWildcards()]`, so
+  `Get-Help` reports that it accepts wildcard characters, which it
+  expands. `-LiteralPath` is not marked.
+
+### Changed
+
+- The module is built on PoWerRuSt 1.0.0 with cargo-pwrs 1.0.0, where
+  0.1.0 was built on 0.3.0. In a session that shows as follows:
+  - In Windows PowerShell 5.1 the module cannot share a session with a
+    module built with PoWerRuSt 0.8.0 or earlier, in either order. Zstd
+    0.1.0 and SecureFetch 0.1.0 are two such modules. Imported after
+    SecureFetch 0.1.0, Zstd 0.2.0 fails with
+    `Could not load type 'Pwrs.RustJobSourceAdapter'`. When Zstd 0.2.0
+    comes first, SecureFetch 0.1.0 fails instead, with
+    `Method 'get_PwrsCmdletId' ... does not have an implementation`.
+    PowerShell 7 imports them in either order. Zstd 0.2.0 and
+    SecureFetch 0.2.0 import together in either order, in both hosts.
+  - A Zstd of the same version already loaded from another folder, as
+    when another module bundles it, makes a second import stand down and
+    keep the loaded copy's commands. One of another version stops the
+    import with `PwrsOtherVersionLoaded`.
+  - `-Debug` shows the verbose records and warnings, and asks after each
+    whether to continue, as a compiled cmdlet does.
+  - An exception that comes back through a cmdlet's output, such as a
+    later command's throw, ends the command with that exception, whatever
+    `-ErrorAction` says.
+  - `-DestinationPath $null` is taken as no `-DestinationPath`.
+  - The notices beside the native library give each crate's page on
+    crates.io: `Source: https://crates.io/crates/<name>/<version>`.
+- zstd 0.14.3, with zstd-safe 8.2.0 and zstd-sys 2.1.2, still compiling
+  libzstd 1.5.7, and memmap2 0.9.12. zstd-safe 8.2.0 no longer turns on
+  libzstd's stable input, so compressing a file or a single `byte[]`
+  makes its libzstd context through zstd-sys, and libzstd still reads the
+  input where it lies.
+- `.github/workflows/ci.yml` installs cargo-pwrs 1.0.0 and no longer
+  saves Pester, since `cargo pwrs test` fetches Pester 6.2.0 into its
+  toolchain.
+- Two wiki pages are renamed: Where It Has Been Run is now Tested
+  Platforms, and Frames And Records is now Zstd Frames. Their old
+  addresses redirect to the new ones.
+- Streaming And Memory says that Windows PowerShell 5.1 commits 3 to 4
+  MB of its own once, about 10 seconds after its process starts, which
+  no `-MaxMemory` estimate counts, and its table of estimates was
+  measured past that moment, but for its 5 GiB row, which is 0.1.0's.
+
+### Fixed
+
+- The cards on the wiki's section pages link to the lowercase paths Hugo
+  publishes, so none answers 404 on GitHub Pages.
 
 ## 0.1.0
 

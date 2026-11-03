@@ -7,7 +7,7 @@ weight: 1
 
 Each file is compressed on its own into one zstd frame: it is mapped into memory and handed to libzstd a mebibyte more at a time, or read a mebibyte at a time when Windows will not map it or, within `-MaxMemory`, the page tables of its map do not fit, and the output is written to a temporary file beside the destination that is renamed into place once it is complete. A file that fails gets its own error record and the rest go on.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping.
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping.
 
 ## Some files to compress
 
@@ -33,7 +33,7 @@ web.log    242542
 worker.log 242567
 ```
 
-## One file, written beside itself
+## One file, written to the same folder
 
 Without `-DestinationPath`, the output goes beside the input under its name with `.zst` added:
 
@@ -169,7 +169,7 @@ api.log.zst  43256
 
 Under `-Force` the new output is still written to a temporary file first, so the file already there stays whole until the new one is complete.
 
-## Seeing what would happen
+## -WhatIf and -Confirm
 
 `-WhatIf` names each file and its destination and writes nothing; `-Confirm` asks before each file:
 

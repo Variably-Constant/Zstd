@@ -9,7 +9,7 @@ What a dictionary is, the two kinds the module takes, and how a frame names the 
 
 zstd compresses by finding data it has seen before and referring back to it. At the start of an input it has seen nothing, so a small input, a few hundred bytes of JSON, has almost nothing to refer back to and barely shrinks. A dictionary is data both sides agree on beforehand: the compressor may refer into it from the first byte, and the expander, holding the same dictionary, follows those references. One trained from samples of a kind of data holds what those samples share, such as field names and repeated values.
 
-The examples ran in order, in PowerShell 7.6.6 and Windows PowerShell 5.1, and printed the same in both apart from line wrapping. They train on 300 small JSON records:
+The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both apart from line wrapping. They train on 300 small JSON records:
 
 ```powershell
 New-Item -ItemType Directory -Path .\samples | Out-Null
@@ -89,7 +89,7 @@ Cannot expand the input: it is not valid zstd data (Data corruption detected).
 
 Its descriptor byte, `24`, says no dictionary id follows.
 
-## What each buys
+## What each saves
 
 The same record, with no dictionary, with one other record as raw content, and with the trained dictionary:
 
