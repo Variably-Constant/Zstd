@@ -5,17 +5,17 @@ aliases:
   - /docs/explanation/frames-and-records/
 ---
 
-What a zstd frame records, and how the records of a PowerShell pipeline become one. Source: `src/lib.rs`, `compress`, `Compression`, `CompressZstd::take_record` and `Expansion`; the frame format is RFC 8878, section 3.1.
+This page explains what a zstd frame contains, and how the input of a PowerShell pipeline becomes one frame. Source: `src/lib.rs`, `compress`, `Compression`, `CompressZstd::take_record` and `Expansion`; the frame format is RFC 8878, section 3.1.
 
 ## A frame
 
-zstd data is a sequence of frames. Each frame begins with a header: the magic number `28 B5 2F FD`, a descriptor byte whose bits say which fields follow, and then those fields. The fields that matter here:
+zstd data is one frame, or several frames one after another. Each frame begins with a header. The header starts with four fixed bytes, `28 B5 2F FD`, called the magic number. The next byte is the descriptor byte. Its bits show which fields follow. This page uses three of the fields:
 
-- The checksum flag. When it is set, the frame ends with four bytes of a hash of its content, which the expander checks. Every frame this module writes sets it.
-- The content size: the length of the content, when the compressor knew it before it began. A frame without it is still whole; the expander learns the length as it goes.
-- The dictionary id: the id of the dictionary the frame was compressed with, when it was one in zstd's format. Zero, or no field at all, means none.
+- The checksum flag. When it is set, the frame ends with a checksum, which is four bytes computed from the content. The expander computes them again to find out whether the data is damaged. Every frame this module writes has a checksum.
+- The content size, which is the length of the data before compression. A frame records it when the length was known before the compression started. A frame without a content size is also complete. Its length is known after it has been expanded.
+- The dictionary id, which is the id of the dictionary that the frame was compressed with. A frame records it when the dictionary was in zstd's format. A zero, or no field at all, means that there is no id.
 
-The examples below read those fields out of real frames. They ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both. First, a function that reads a frame header by the rules of RFC 8878:
+The examples read these fields from real frames. They were run in order in PowerShell 7.7.1 and in Windows PowerShell 5.1, and both printed the output shown. This function reads a frame header by the rules of RFC 8878:
 
 ```powershell
 function Get-ZstdFrameHeader([byte[]] $Frame) {
@@ -46,7 +46,7 @@ function Get-ZstdFrameHeader([byte[]] $Frame) {
 
 ## One pipeline record or many
 
-The same 13 bytes, compressed from one record and then piped one byte per record:
+PowerShell sends objects through the pipeline one at a time. This page calls each of them a record. This example compresses the same 13 bytes twice, first as one record and then as one record for each byte:
 
 ```powershell
 [byte[]] $text = [System.Text.Encoding]::UTF8.GetBytes('hello, frames')
@@ -61,11 +61,13 @@ Magic       Checksum ContentSize DictionaryId
 28-B5-2F-FD     True                        0
 ```
 
-Both carry the checksum. Only the first records the content size. `Compress-Zstd` holds the first record it receives and waits to see whether another follows. When none does, it compresses that one `byte[]` in one piece, without copying it, and tells libzstd its length first, so the header records it. When a second record arrives, it begins a frame and feeds each record to libzstd as it comes; the frame has begun before its length is known, so its header has no size. The content is the same either way, and so is what `Expand-Zstd` gives back.
+Both frames have a checksum. Only the first one records the content size.
+
+`Compress-Zstd` keeps the first record until a second one arrives or the pipeline ends. If there is only one record, the cmdlet compresses that `byte[]` in one piece and does not copy it. It gives libzstd the length first, so the header records it. If a second record arrives, the cmdlet starts a frame and passes each record to libzstd as it arrives. The length is not known when that frame starts, so its header has no content size. Both frames have the same content, and `Expand-Zstd` returns the same bytes for both.
 
 ## A file's frame
 
-A file's length is known when it is opened, so its frame records the content size too:
+The length of a file is known when the file is opened, so its frame also records the content size:
 
 ```powershell
 Set-Content -Path .\notes.txt -Value ('note ' * 100)
@@ -81,11 +83,11 @@ Magic       Checksum ContentSize DictionaryId
 502
 ```
 
-`Compress-Zstd` gives libzstd the length the file had when it was opened, and compresses exactly that many bytes. A file that ends sooner, because something truncated it meanwhile, is refused with `ZstdReadFailed`; bytes appended meanwhile are left out.
+`Compress-Zstd` compresses exactly as many bytes as the file had when it was opened. If another program adds bytes to the file during the compression, those bytes are not compressed. If another program makes the file shorter during the compression, the cmdlet writes the error `ZstdReadFailed`.
 
 ## Several frames in one input
 
-Frames can follow one another, and `Expand-Zstd` expands each in turn into one output:
+The input can contain several frames, one after another. `Expand-Zstd` expands them in order into one output:
 
 ```powershell
 $first = Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('first frame, '))
@@ -97,7 +99,7 @@ $second = Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('sec
 first frame, second frame
 ```
 
-Bytes after a frame that do not begin another are refused, and nothing is written:
+If the bytes after a frame do not begin another frame, the cmdlet writes an error and no output:
 
 ```powershell
 [byte[]] $stray = $first + [byte[]] (1, 2, 3)
@@ -109,4 +111,4 @@ $failed.Exception.Message
 Cannot expand the input: it is not valid zstd data (Unknown frame descriptor).
 ```
 
-The text in parentheses is libzstd's own. [Dictionaries](Dictionaries.md) shows a frame whose header names its dictionary.
+The text in parentheses is libzstd's own message. [Dictionaries](Dictionaries.md) shows a frame that records a dictionary id.

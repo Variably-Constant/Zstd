@@ -23,12 +23,17 @@
 # and 1 otherwise. It removes the files it wrote under -Work unless -Keep
 # is given.
 #
+# -HostName and -CaseLevel run part of it, one host or one level, and the
+# GATE line counts the cases that ran; the whole gate is all four.
+#
 # -Step, -From, -To, -Level and -Threads are how the gate runs one
 # command in a child process; the child prints one RESULT line.
 param(
     [Parameter(Mandatory = $true)][string] $Module,
     [Parameter(Mandatory = $true)][string] $Work,
     [long] $Size = 5GB,
+    [ValidateSet('powershell', 'pwsh')][string[]] $HostName = @('powershell', 'pwsh'),
+    [ValidateSet(3, 19)][int[]] $CaseLevel = @(3, 19),
     [switch] $Keep,
     [ValidateSet('', 'Compress', 'Expand')][string] $Step = '',
     [string] $From = '',
@@ -255,7 +260,7 @@ $small = Join-Path $Work 'small.bin'
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $made = [ZstdGate.Files]::Concatenate($system32, $large, $Size)
 'SOURCE {0} bytes {1} from {2} files under {3}, {4} entries skipped, {5} ms' -f $large, $made[0], $made[1], $system32, $made[2], $clock.ElapsedMilliseconds
-if ($made[0] -ne $Size) { throw "The large source holds $($made[0]) bytes, short of the $Size asked for." }
+if ($made[0] -ne $Size) { throw "The large source has $($made[0]) bytes instead of $Size." }
 $smallSize = [long]1GB
 if ([ZstdGate.Files]::CopyPrefix($large, $small, $smallSize) -ne $smallSize) { throw "The small source is short of $smallSize bytes." }
 'SOURCE {0} bytes {1}, the first bytes of {2}' -f $small, $smallSize, $large
@@ -266,7 +271,8 @@ $shells = @(
     @{ Name = 'powershell'; Exe = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') },
     @{ Name = 'pwsh'; Exe = $pwsh.Source }
 )
-$cases = @(@{ Level = 3; Threads = 0 }, @{ Level = 19; Threads = 8 })
+$shells = @($shells | Where-Object { $_.Name -in $HostName })
+$cases = @(@(@{ Level = 3; Threads = 0 }, @{ Level = 19; Threads = 8 }) | Where-Object { $_.Level -in $CaseLevel })
 $failures = 0
 foreach ($shell in $shells) {
     foreach ($case in $cases) {

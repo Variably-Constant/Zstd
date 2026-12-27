@@ -3,15 +3,15 @@ title: How To Compress Bytes
 weight: 3
 ---
 
-`Compress-Zstd` and `Expand-Zstd` on bytes in memory, through `-InputObject`. Source: `src/lib.rs`, `CompressZstd::take_record` and `finish_piped`, `ExpandZstd::take_record` and `finish_piped`, `expand_whole`, and `Compression` and `Expansion`.
+This page shows how to compress and expand bytes in memory with the `-InputObject` parameter of `Compress-Zstd` and `Expand-Zstd`. Source: `src/lib.rs`, `CompressZstd::take_record` and `finish_piped`, `ExpandZstd::take_record` and `finish_piped`, `expand_whole`, and `Compression` and `Expansion`.
 
-On bytes, each cmdlet writes one `byte[]` to the pipeline when the pipeline ends. The input stays in memory as it arrives, and so does the output until it is written.
+When you give a cmdlet bytes, it returns one `byte[]`, an array of bytes, when the pipeline ends. The result is kept in memory until then, and no file is written.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both.
+The examples were run in order in PowerShell 7.7.1 and in Windows PowerShell 5.1. Both printed the output shown.
 
 ## Text
 
-`-InputObject` takes a `byte[]`, so text goes through an encoding each way:
+`-InputObject` accepts a `byte[]`. To compress text, first convert it to bytes with a text encoding such as UTF-8. After you expand the bytes, convert them back to text:
 
 ```powershell
 $text = 'The quick brown fox jumps over the lazy dog. ' * 20
@@ -27,7 +27,7 @@ True
 
 ## Between bytes and files
 
-A frame is the same whether it came from a file or from bytes, so either cmdlet reads what the other wrote:
+Compressed files and compressed bytes have the same format. Both are zstd frames, and a frame is one complete piece of zstd data. You can compress bytes in memory, write the frame to a file, and expand the file:
 
 ```powershell
 [System.IO.File]::WriteAllBytes("$PWD\hello.txt.zst", (Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('hello from bytes'))))
@@ -38,6 +38,8 @@ Get-Content .\hello.txt
 ```text
 hello from bytes
 ```
+
+You can also compress a file, read the compressed file as bytes, and expand the bytes:
 
 ```powershell
 Set-Content -Path .\notes.txt -Value 'notes from a file'
@@ -52,7 +54,7 @@ notes from a file
 
 ## How the bytes arrive
 
-The pipeline delivers records, and a `byte[]` held in a variable is enumerated when it is piped: `$bytes | Compress-Zstd` sends one record per byte, each arriving as a `byte[]` of one. `-InputObject $bytes`, or a comma in front (`, $bytes | Compress-Zstd`), sends the array whole. All three give the same data back, in frames that differ by one byte:
+PowerShell sends objects through the pipeline one at a time. This page calls each of them a record. When you pipe an array, PowerShell sends each element as a record of its own. So `$bytes | Compress-Zstd` sends one record for each byte, and each record arrives as a `byte[]` with one element. To send the whole array as one record, use `-InputObject $bytes`, or put a comma in front of the array: `, $bytes | Compress-Zstd`. The three commands below compress the same data. Their frames differ in size by one byte:
 
 ```powershell
 [byte[]] $bytes = [System.Text.Encoding]::UTF8.GetBytes('abc' * 1000)
@@ -72,6 +74,8 @@ Sent                     Records FrameBytes
 $bytes | Compress-Zstd      3000         23
 ```
 
+The frame made from 3000 records expands to the same 3000 bytes:
+
 ```powershell
 (Expand-Zstd -InputObject $each).Length
 ```
@@ -80,9 +84,9 @@ $bytes | Compress-Zstd      3000         23
 3000
 ```
 
-A single record is compressed in one piece, without being copied, and its frame's header records the content size. From a second record on, each record is fed to libzstd as it arrives; that frame begins before its length is known, so its header holds no content size. [Zstd Frames](Zstd-Frames.md) reads both headers.
+A single record is compressed in one piece and is not copied. Its length is known before the work starts, so the header at the start of the frame records the content size. When there is more than one record, the cmdlet passes each record to libzstd as it arrives. The total length is not known when the frame starts, so the header has no content size. [Zstd Frames](Zstd-Frames.md) shows both headers.
 
-Several arrays piped together are joined in order into one frame:
+If you pipe several arrays, the cmdlet joins them in order and writes one frame:
 
 ```powershell
 $parts = [System.Text.Encoding]::UTF8.GetBytes('first part, '), [System.Text.Encoding]::UTF8.GetBytes('second part')
@@ -94,11 +98,11 @@ $frame = $parts | Compress-Zstd
 first part, second part
 ```
 
-`Expand-Zstd` takes a first record whole when every frame in it records its content size, as the frame of a single record does: libzstd expands it straight into a `byte[]` as long as the sizes add up to, and that array is the one written. Any other record, such as the frame of several records, is fed to libzstd as it arrives, and gives the same bytes back.
+`Expand-Zstd` uses the content size when a frame records it. If every frame in the first record has one, the cmdlet makes a single `byte[]` of the final length. libzstd expands the data straight into that array, and the cmdlet returns it. In all other cases, the cmdlet passes each record to libzstd as it arrives and adds each piece of output to the result. Both ways return the same bytes.
 
 ## Seeing the sizes
 
-`-Verbose` reports both sizes, and for compression the level and the worker threads:
+`-Verbose` shows the size before and after. For compression, it also shows the level and the number of worker threads:
 
 ```powershell
 $frame = Compress-Zstd -InputObject $bytes -Level 19 -Verbose
@@ -112,7 +116,7 @@ VERBOSE: Expanded 24 bytes to 3000 bytes.
 
 ## Empty input, numbers and text
 
-An empty `byte[]` compresses to a frame of nothing, which expands to an empty `byte[]`:
+An empty `byte[]` compresses to a frame with no content. That frame expands to an empty `byte[]`:
 
 ```powershell
 $empty = Compress-Zstd -InputObject ([byte[]]::new(0))
@@ -125,7 +129,7 @@ $empty.Length
 0
 ```
 
-PowerShell's parameter binder converts each record to a `byte[]` before the cmdlet sees it. A number from 0 to 255 becomes a `byte[]` of one:
+PowerShell converts each record to a `byte[]` before it passes the record to the cmdlet. A number from 0 to 255 becomes a `byte[]` with one element:
 
 ```powershell
 $small = 1, 2, 3 | Compress-Zstd
@@ -136,7 +140,7 @@ $small = 1, 2, 3 | Compress-Zstd
 1,2,3
 ```
 
-A record the binder cannot convert, such as text, gets the binder's own error, `InputObjectNotBound`, and never reaches the cmdlet. The records around it are compressed as if it had not been sent. When no record reaches a cmdlet at all, it writes nothing, output or error.
+PowerShell cannot convert text to a `byte[]`. For such a record, PowerShell writes its own error, `InputObjectNotBound`, and does not pass the record to the cmdlet. The other records in the pipeline are still compressed. If no record at all is passed to a cmdlet, the cmdlet writes no output and no error.
 
 ```powershell
 'text' | Compress-Zstd -ErrorVariable refused -ErrorAction SilentlyContinue
@@ -147,7 +151,7 @@ $refused.FullyQualifiedErrorId
 InputObjectNotBound,Pwrs.Modules.Zstd.CompressZstdCommand
 ```
 
-A `$null` record reaches the cmdlet, which refuses it with `ZstdNoInput` and goes on with the records around it:
+PowerShell does pass a `$null` record to the cmdlet. The cmdlet writes the error `ZstdNoInput` for it and continues with the other records:
 
 ```powershell
 $joined = ([byte[]] (1, 2)), $null, ([byte[]] (3)) | Compress-Zstd -ErrorVariable refused -ErrorAction SilentlyContinue
@@ -162,7 +166,7 @@ ZstdNoInput,Pwrs.Modules.Zstd.CompressZstdCommand
 
 ## Several frames
 
-`Expand-Zstd` expands every frame in its input, in order, into one `byte[]`:
+The input of `Expand-Zstd` can contain several frames. The cmdlet expands them in order into one `byte[]`:
 
 ```powershell
 $frames = (Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('one '))) + (Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('two')))
@@ -175,7 +179,7 @@ one two
 
 ## -WhatIf and bytes
 
-`-WhatIf` and `-Confirm` act on files, where the cmdlets write something other than their output. On bytes neither cmdlet asks, so `-WhatIf` changes nothing and the frame is still written:
+`-WhatIf` and `-Confirm` apply when a cmdlet writes files. With bytes, no file is written, so `-WhatIf` has no effect and the frame is still returned:
 
 ```powershell
 $whatIf = Compress-Zstd -InputObject $bytes -WhatIf
@@ -186,4 +190,4 @@ $whatIf.Length
 24
 ```
 
-Every parameter, and which ones `-InputObject` combines with, is in the [Compress-Zstd](Compress-Zstd.md) and [Expand-Zstd](Expand-Zstd.md) references.
+The [Compress-Zstd](Compress-Zstd.md) and [Expand-Zstd](Expand-Zstd.md) references describe every parameter and show which ones you can use with `-InputObject`.

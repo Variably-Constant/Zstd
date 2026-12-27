@@ -1,36 +1,37 @@
 [package]
 name = "zstd-pwsh"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.101"
 # The module manifest takes Author from the first of `authors`,
 # Description from `description`, ProjectUri from `repository`, and
 # its tags from `keywords`. `cargo pwrs publish` refuses a module
 # that has not set its own authors and description.
 authors = ["Mark Newton"]
-description = """Zstandard (zstd) compression for PowerShell. Windows PowerShell 5.1 and \
-PowerShell 7.6 have no zstd of their own, and .NET adds it only in .NET 11. Compress-Zstd, \
-Expand-Zstd and New-ZstdDictionary run libzstd 1.5.7, the reference implementation, \
-compiled into the module: files and piped bytes, levels 1 to 22, up to 256 worker threads, \
-trained dictionaries, a checksum in every frame, and -MaxMemory to cap what a command \
-commits. Bound directly to Rust with PoWerRuSt (pwrs), Rust bindings for writing PowerShell \
-binary modules in the spirit of PyO3: the cmdlets are the library, not a wrapper over a \
-command line. Windows x64 and Arm64, PowerShell 7.4+ and Windows PowerShell 5.1, no Visual \
-C++ Redistributable needed. Source and issues at https://github.com/Variably-Constant/Zstd; \
-the binding framework at https://github.com/Variably-Constant/PWRS and \
+description = """Zstandard (zstd) compression for PowerShell. PowerShell has no zstd command \
+of its own. .NET 11, under PowerShell 7.7, adds a zstd stream class; Windows PowerShell 5.1 \
+and PowerShell 7.6 have neither. This module adds Compress-Zstd, Expand-Zstd and \
+New-ZstdDictionary. They use libzstd 1.6.0, the reference implementation, which is part of \
+the module. They work with files and with bytes in the pipeline, at levels 1 to 22, with up \
+to 256 worker threads and with trained dictionaries. Every output has a checksum, and \
+-MaxMemory limits the memory that a command uses. Bound directly to Rust with PoWerRuSt \
+(pwrs), Rust bindings for writing PowerShell binary modules in the spirit of PyO3: the \
+cmdlets are the library, not a wrapper over a command line. The module runs on Windows x64 \
+and Arm64, in PowerShell 7.4 or later and in Windows PowerShell 5.1. It does not need the \
+Visual C++ Redistributable. Source and issues: https://github.com/Variably-Constant/Zstd. \
+PoWerRuSt: https://github.com/Variably-Constant/PWRS and \
 https://crates.io/crates/PoWerRuSt."""
 keywords = ["powershell", "zstd", "zstandard", "compression", "Windows"]
 repository = "https://github.com/Variably-Constant/Zstd"
 
-# Everything else a module manifest carries, each under the manifest
-# key's own name in kebab case. A cargo manifest has no field for any
-# of them, and one left unset is written nowhere, so the manifest
-# carries no key it has no value for.
+# The other keys of the module manifest, each under its own name in kebab
+# case. A cargo manifest has no field for any of them. A key that is not
+# set here is left out of the module manifest.
 [package.metadata.pwrs]
 company = "Variably Constant"
 copyright = "(c) 2026 Mark Newton"
 license-uri = "https://github.com/Variably-Constant/Zstd/blob/main/LICENSE"
-release-notes = "Built on PoWerRuSt 1.0.0: Get-Help -Online opens each cmdlet's wiki page, and -Path is marked as taking wildcards. In Windows PowerShell 5.1 it cannot share a session with a module built with PoWerRuSt 0.8.0 or earlier, in either order; PowerShell 7 is unaffected. What changed: https://github.com/Variably-Constant/Zstd/blob/main/CHANGELOG.md"
+release-notes = "Built on libzstd 1.6.0, which fixes CVE-2026-124851, and PoWerRuSt 1.2.0. Fixes two crashes: New-ZstdDictionary on very small samples, and Compress-Zstd stopped while it uses -Threads with a dictionary. In Windows PowerShell 5.1, import it before a module built with PoWerRuSt 1.0.0 or 1.1.0; it cannot share a session with one built with 0.8.0 or earlier. PowerShell 7 is unaffected. What changed: https://github.com/Variably-Constant/Zstd/blob/main/CHANGELOG.md"
 icon-uri = "https://raw.githubusercontent.com/Variably-Constant/PWRS/main/assets/PWRS.png"
 # prerelease = "beta1"                     # a gallery hides it from a plain install
 # require-license-acceptance = true
@@ -57,16 +58,19 @@ icon-uri = "https://raw.githubusercontent.com/Variably-Constant/PWRS/main/assets
 crate-type = ["cdylib"]
 
 [dependencies]
-# PoWerRuSt from crates.io, 1.0.0 or a later compatible release, which
+# PoWerRuSt from crates.io, 1.2.0 or a later compatible release, which
 # Cargo.lock pins. Build with cargo-pwrs of the same release.
-pwrs = { package = "PoWerRuSt", version = "1.0.0" }
+pwrs = { package = "PoWerRuSt", version = "1.2.0" }
 # The crate's default features without `legacy`, libzstd's decoders for
 # the formats before zstd 1.0; zdict_builder is the dictionary trainer
 # New-ZstdDictionary uses, and zstdmt builds libzstd with the worker
 # threads -Threads uses. experimental is libzstd's static-linking-only
 # API, for the memory estimates -MaxMemory is checked against and the
-# stable buffers that let libzstd work in memory-mapped files.
-zstd = { version = "0.14.3", default-features = false, features = ["arrays", "zdict_builder", "zstdmt", "experimental"] }
+# stable buffers that let libzstd work in memory-mapped files. 0.14.6
+# compiles libzstd 1.6.0. The module relies on two things in it: it checks
+# the content size of a frame that ends with an empty block, and it frees
+# a context only after the context's worker threads have finished.
+zstd = { version = "0.14.6", default-features = false, features = ["arrays", "zdict_builder", "zstdmt", "experimental"] }
 # Memory-mapped files for file-to-file compression and expansion.
 memmap2 = "0.9.12"
 

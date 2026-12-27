@@ -3,15 +3,15 @@ title: How To Compress Files
 weight: 1
 ---
 
-`Compress-Zstd` on files: which files it reads, where it writes, and when it refuses. Source: `src/lib.rs`, `CompressZstd` and the path helpers `named_files`, `destination` and `check_destination`.
+This page shows how to compress files with `Compress-Zstd`: how to choose the files, where the output is written, and what happens when the output file already exists. Source: `src/lib.rs`, `CompressZstd` and the path helpers `named_files`, `destination` and `check_destination`.
 
-Each file is compressed on its own into one zstd frame: it is mapped into memory and handed to libzstd a mebibyte more at a time, or read a mebibyte at a time when Windows will not map it or, within `-MaxMemory`, the page tables of its map do not fit, and the output is written to a temporary file beside the destination that is renamed into place once it is complete. A file that fails gets its own error record and the rest go on.
+Each file is compressed on its own, into one zstd frame. A frame is one complete piece of zstd data. The cmdlet writes the output to a temporary file in the destination's folder. When the output is complete, it renames that file to the destination's name. If a file cannot be compressed, the cmdlet writes an error record for it and continues with the remaining files. [Streaming And Memory](Streaming-And-Memory.md) describes how a file is read and how much memory that uses.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping.
+The examples were run in order, in an empty folder, in PowerShell 7.7.1 and in Windows PowerShell 5.1. The output shown is from PowerShell 7.7. Windows PowerShell 5.1 printed the same text with different column widths and line breaks.
 
 ## Some files to compress
 
-Three logs of 7000 lines each:
+These commands make three log files of 7000 lines each:
 
 ```powershell
 $random = [System.Random]::new(7)
@@ -35,7 +35,7 @@ worker.log 242567
 
 ## One file, written to the same folder
 
-Without `-DestinationPath`, the output goes beside the input under its name with `.zst` added:
+Without `-DestinationPath`, the output is written to the same folder as the input. Its name is the input's name with `.zst` added:
 
 ```powershell
 Compress-Zstd -Path .\logs\api.log -PassThru | Select-Object Name, Length
@@ -49,7 +49,7 @@ api.log.zst  50893
 
 ## Every file a wildcard matches, into a folder
 
-`-Path` takes wildcards and several paths. A `-DestinationPath` that names an existing folder receives each file under its default name:
+`-Path` accepts wildcards, and it accepts more than one path. When `-DestinationPath` is a folder that exists, each output is written into that folder under its default name:
 
 ```powershell
 New-Item -ItemType Directory -Path .\archive | Out-Null
@@ -64,11 +64,11 @@ web.log.zst     50815
 worker.log.zst  50813
 ```
 
-A folder that does not exist yet is not a folder to the cmdlet: it is the name of one file. Create the folder first, as above.
+Create the folder first, as this example does. If the folder does not exist, the cmdlet uses the path as the name of one output file.
 
 ## Files piped from Get-ChildItem
 
-A file piped from `Get-ChildItem` or `Get-Item` binds to `-LiteralPath` by its `PSPath` property. This run replaces the files above with level 19 output:
+You can pipe files from `Get-ChildItem` or `Get-Item`. PowerShell passes the `PSPath` property of each file to `-LiteralPath`. This example compresses the same files at level 19 and replaces the output of the example above:
 
 ```powershell
 Get-ChildItem .\logs -Filter *.log | Compress-Zstd -DestinationPath .\archive -Level 19 -Force -PassThru | Select-Object Name, Length
@@ -84,7 +84,7 @@ worker.log.zst  34418
 
 ## A name with wildcard characters in it
 
-`-Path` reads `[`, `]`, `*` and `?` as wildcards. `-LiteralPath` takes the name exactly as written:
+In `-Path`, the characters `[`, `]`, `*` and `?` are wildcards. `-LiteralPath` uses the name exactly as you write it:
 
 ```powershell
 New-Item -ItemType Directory -Path .\odd | Out-Null
@@ -98,7 +98,7 @@ Name           Length
 web[1].log.zst  50815
 ```
 
-Through `-Path`, `[1]` is a set of one character that matches `1`, so the pattern names `web1.log`, which does not exist:
+In `-Path`, `[1]` matches the single character `1`. The pattern therefore matches `web1.log`, and there is no file of that name:
 
 ```powershell
 Compress-Zstd -Path '.\odd\web[1].log' -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -113,7 +113,7 @@ Cannot find '.\odd\web[1].log'.
 
 ## One file as the destination
 
-A `-DestinationPath` that is not an existing folder names one file:
+When `-DestinationPath` is not a folder that exists, it is the name of the output file:
 
 ```powershell
 Compress-Zstd -Path .\logs\web.log -DestinationPath .\web-backup.zst -PassThru | Select-Object Name, Length
@@ -125,7 +125,7 @@ Name           Length
 web-backup.zst  50815
 ```
 
-Only the first input of a command may take that file. A second input is refused with its own error record rather than written over the first:
+Only the first input of a command can be written to that file. For a second input, the cmdlet writes an error record and does not change the file:
 
 ```powershell
 Compress-Zstd -Path .\logs\web.log, .\logs\worker.log -DestinationPath .\both.zst -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -136,15 +136,15 @@ $failed.Exception.Message
 
 ```text
 ZstdDestinationReused,Pwrs.Modules.Zstd.CompressZstdCommand
--DestinationPath 'C:\Temp\zstd-docs\both.zst' is one file, and an earlier input of this command took it, so 'C:\Temp\zstd-docs\logs\worker.log' was not written.
+No output was written for 'C:\Temp\zstd-docs\logs\worker.log': -DestinationPath 'C:\Temp\zstd-docs\both.zst' is one file, and an earlier input of this command already uses it.
 True
 ```
 
-`both.zst` holds `web.log` only, the same frame as `web-backup.zst`.
+`both.zst` contains only `web.log`. It is the same size as `web-backup.zst`, which was made from the same file.
 
 ## Replacing a file that exists
 
-A destination that exists is refused unless `-Force` is given:
+The cmdlet does not replace a file that exists. It writes an error record instead:
 
 ```powershell
 Compress-Zstd -Path .\logs\api.log -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -157,6 +157,8 @@ ZstdDestinationExists,Pwrs.Modules.Zstd.CompressZstdCommand
 'C:\Temp\zstd-docs\logs\api.log.zst' already exists. Use -Force to replace it.
 ```
 
+With `-Force`, the cmdlet replaces the file:
+
 ```powershell
 Compress-Zstd -Path .\logs\api.log -Level 9 -Force -PassThru | Select-Object Name, Length
 ```
@@ -167,11 +169,11 @@ Name        Length
 api.log.zst  43256
 ```
 
-Under `-Force` the new output is still written to a temporary file first, so the file already there stays whole until the new one is complete.
+The new output is written to a temporary file first here too. The old file stays as it is until the new one is complete.
 
 ## -WhatIf and -Confirm
 
-`-WhatIf` names each file and its destination and writes nothing; `-Confirm` asks before each file:
+`-WhatIf` lists each file with its destination and writes nothing. `-Confirm` prompts before each file:
 
 ```powershell
 Compress-Zstd -Path .\logs\worker.log -DestinationPath .\preview.zst -WhatIf
@@ -185,7 +187,7 @@ False
 
 ## Seeing the sizes
 
-`-Verbose` reports both sizes of each file, the level and the worker threads:
+`-Verbose` shows the size of each file before and after, the level, and the number of worker threads:
 
 ```powershell
 Compress-Zstd -Path .\logs\worker.log -DestinationPath .\worker-19.zst -Level 19 -Verbose
@@ -196,4 +198,4 @@ VERBOSE: Performing the operation "Compress File" on target "Item: C:\Temp\zstd-
 VERBOSE: Compressed 'C:\Temp\zstd-docs\logs\worker.log' (242567 bytes) to 'C:\Temp\zstd-docs\worker-19.zst' (34418 bytes) at level 19 with 0 worker threads.
 ```
 
-Levels and worker threads have [a page of their own](How-To-Choose-A-Level-And-Threads.md). Every parameter is in the [Compress-Zstd reference](Compress-Zstd.md).
+[How To Choose A Level And Threads](How-To-Choose-A-Level-And-Threads.md) explains levels and worker threads. The [Compress-Zstd reference](Compress-Zstd.md) describes every parameter.

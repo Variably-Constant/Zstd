@@ -11,7 +11,7 @@
 
 **[Wiki](https://variably-constant.github.io/Zstd/)** | [Getting started](https://variably-constant.github.io/Zstd/docs/tutorials/getting-started/) | [Reference](https://variably-constant.github.io/Zstd/docs/reference/) | [Changelog](https://github.com/Variably-Constant/Zstd/blob/main/CHANGELOG.md)
 
-Windows PowerShell 5.1 and PowerShell 7.6 have no zstd of their own, and .NET adds it only in .NET 11. `Compress-Zstd`, `Expand-Zstd` and `New-ZstdDictionary` compress files and bytes, expand them, and train dictionaries with libzstd 1.5.7, the reference implementation of zstd, compiled into the module. It runs in Windows PowerShell 5.1 and PowerShell 7.4 or later on Windows x64 and Arm64, and is built with [PoWerRuSt](https://github.com/Variably-Constant/PWRS).
+PowerShell has no zstd command of its own. .NET 11, under PowerShell 7.7, adds a zstd stream class; Windows PowerShell 5.1 and PowerShell 7.6 have neither. This module adds three commands. `Compress-Zstd` compresses files and bytes, `Expand-Zstd` expands them, and `New-ZstdDictionary` trains dictionaries. The module contains libzstd 1.6.0, the reference implementation of zstd. It runs in Windows PowerShell 5.1 and in PowerShell 7.4 or later, on Windows x64 and Arm64, and is built with [PoWerRuSt](https://github.com/Variably-Constant/PWRS).
 
 </div>
 
@@ -38,17 +38,18 @@ Windows PowerShell 5.1 and PowerShell 7.6 have no zstd of their own, and .NET ad
 
 ## Features
 
-- Compresses and expands files, or bytes from the pipeline, as zstd frames (RFC 8878) that carry a content checksum.
-- [Files](https://variably-constant.github.io/Zstd/docs/how-to/how-to-compress-files/) by wildcard, by name as written with `-LiteralPath`, or piped from `Get-ChildItem`, each on its own: one that fails gets an error record and the rest go on.
-- [Maps files to compress them, and expands them a mebibyte at a time](https://variably-constant.github.io/Zstd/docs/explanation/streaming-and-memory/), through a temporary file: 3 to 13 MB of commit above the host's own on a 5 GiB file at level 3, and nothing partial left by a failure or a stop.
-- [A memory budget](https://variably-constant.github.io/Zstd/docs/explanation/streaming-and-memory/#the-memory-budget), `-MaxMemory`, from libzstd's own estimates: compression fits its worker threads to it, and a frame too large for it is written in place or refused before libzstd sees it.
-- [Bytes](https://variably-constant.github.io/Zstd/docs/how-to/how-to-compress-bytes/): a single `byte[]` compressed without a copy, frames that record their size expanded straight into the `byte[]` written, and a longer pipeline fed as it arrives.
-- [Dictionaries](https://variably-constant.github.io/Zstd/docs/how-to/how-to-use-a-dictionary/) trained from samples, in zstd's format or as raw content; a frame that needs another is refused, naming both.
-- [Levels 1 to 22](https://variably-constant.github.io/Zstd/docs/how-to/how-to-choose-a-level-and-threads/) and libzstd's worker threads.
-- `-WhatIf`, `-Confirm`, `-Force` and `-PassThru` on files.
-- [Every failure](https://variably-constant.github.io/Zstd/docs/reference/error-reference/) an error record with an id and a category of its own.
-- `Get-Help <cmdlet> -Online` opens the cmdlet's reference page in the wiki.
-- No managed dependencies, and no Visual C++ Redistributable: the C runtime is linked in statically.
+- Compresses and expands files, and bytes in the pipeline, in the standard zstd format (RFC 8878). Each output contains a checksum, which shows when the data is damaged.
+- Accepts [files](https://variably-constant.github.io/Zstd/docs/how-to/how-to-compress-files/) by wildcard, by exact name with `-LiteralPath`, or piped from `Get-ChildItem`. If one file fails, the command continues with the others.
+- Uses [little memory for large files](https://variably-constant.github.io/Zstd/docs/explanation/streaming-and-memory/). At level 3, a 5 GiB file needs 2 to 16 MB of committed memory in addition to PowerShell's own.
+- Writes each output to a temporary file first, so a command that fails or is stopped leaves no partial output.
+- Limits its memory with [`-MaxMemory`](https://variably-constant.github.io/Zstd/docs/explanation/streaming-and-memory/#the-memory-budget). If the worker threads do not all fit, compression uses fewer of them.
+- Compresses and expands [bytes in memory](https://variably-constant.github.io/Zstd/docs/how-to/how-to-compress-bytes/) with `-InputObject`.
+- Trains and uses [dictionaries](https://variably-constant.github.io/Zstd/docs/how-to/how-to-use-a-dictionary/), which make many small files of the same kind much smaller.
+- Has [levels 1 to 22](https://variably-constant.github.io/Zstd/docs/how-to/how-to-choose-a-level-and-threads/) and up to 256 worker threads.
+- Supports `-WhatIf`, `-Confirm`, `-Force` and `-PassThru` for files.
+- Gives [every error](https://variably-constant.github.io/Zstd/docs/reference/error-reference/) an id, a category and a .NET exception type, so a script can handle it.
+- Has built-in help. `Get-Help <cmdlet> -Online` opens the cmdlet's page in the wiki.
+- Needs no other .NET libraries and no Visual C++ Redistributable.
 
 ## Quick start
 
@@ -65,71 +66,80 @@ $packed = Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes($tex
 True
 ```
 
-The module runs on Windows x64 and Arm64 and needs nothing else installed: libzstd and the C runtime are compiled into it. The wiki's [Getting Started](https://variably-constant.github.io/Zstd/docs/tutorials/getting-started/) goes on from here to a file compressed and expanded, and its how-to guides to folders of files, dictionaries and bytes in a pipeline.
+The wiki's [Getting Started](https://variably-constant.github.io/Zstd/docs/tutorials/getting-started/) page shows the next steps: it compresses a file and expands it again. The [how-to guides](https://variably-constant.github.io/Zstd/docs/how-to/) show folders of files, dictionaries, and bytes in the pipeline.
 
 ## Why Zstd
 
-PowerShell has no zstd of its own. `Compress-Archive` writes Deflate zip files; .NET Framework, under Windows PowerShell 5.1, offers Deflate and GZip streams, and the .NET under PowerShell 7 adds Brotli and ZLib. .NET's own zstd stream is new in .NET 11. PowerShell 7.6 runs on .NET 10, and Windows PowerShell 5.1 on .NET Framework 4.8, which Microsoft services with security and reliability fixes.
+PowerShell has no zstd command of its own. `Compress-Archive` writes zip files with Deflate compression. Scripts can also use the compression classes of .NET, and each PowerShell host runs on a different .NET. Only .NET 11, which PowerShell 7.7 runs on, has a class for zstd. PowerShell 7.6 runs on .NET 10, and Windows PowerShell 5.1 runs on .NET Framework 4.8.
 
-This module compiles libzstd 1.5.7 into one native library that both hosts load, through [PWRS](https://github.com/Variably-Constant/PWRS). The wiki's [Why Zstd](https://variably-constant.github.io/Zstd/docs/explanation/why-zstd/) has the sources, what both hosts were checked for, and how the cmdlets compare with ZstdSharp and Deflate, timed.
+This module adds the same three zstd commands to all of these hosts. The wiki's [Why Zstd](https://variably-constant.github.io/Zstd/docs/explanation/why-zstd/) page gives the sources for these statements, and compares the speed of the cmdlets with ZstdSharp and Deflate.
 
 ## Cmdlets
 
-| Cmdlet | Takes | Writes |
+| Cmdlet | Input | Output |
 |---|---|---|
-| [`Compress-Zstd`](https://variably-constant.github.io/Zstd/docs/reference/compress-zstd/) | files by `-Path` or `-LiteralPath`, or piped from `Get-ChildItem`; or bytes by `-InputObject`. `-Level`, `-Threads`, `-MaxMemory`, and a dictionary by `-DictionaryPath` or `-Dictionary` | on files, nothing, or with `-PassThru` a `System.IO.FileInfo` for each file written; on bytes, one `System.Byte[]` |
-| [`Expand-Zstd`](https://variably-constant.github.io/Zstd/docs/reference/expand-zstd/) | the same inputs, dictionary parameters and `-MaxMemory` | the same |
-| [`New-ZstdDictionary`](https://variably-constant.github.io/Zstd/docs/reference/new-zstddictionary/) | sample files by `-Path` or `-LiteralPath`, or piped; `-DestinationPath`, `-MaxSize` | nothing, or with `-PassThru` the dictionary's `System.IO.FileInfo` |
+| [`Compress-Zstd`](https://variably-constant.github.io/Zstd/docs/reference/compress-zstd/) | Files in `-Path` or `-LiteralPath`, or piped from `Get-ChildItem`. Bytes in `-InputObject`. | For files, nothing by default. With `-PassThru`, a `System.IO.FileInfo` for each file that was written. For bytes, one `System.Byte[]`. |
+| [`Expand-Zstd`](https://variably-constant.github.io/Zstd/docs/reference/expand-zstd/) | The same as `Compress-Zstd`. | The same as `Compress-Zstd`. |
+| [`New-ZstdDictionary`](https://variably-constant.github.io/Zstd/docs/reference/new-zstddictionary/) | Sample files in `-Path` or `-LiteralPath`, or piped from `Get-ChildItem`. | Nothing by default. With `-PassThru`, the `System.IO.FileInfo` of the dictionary. |
 
-`Compress-Zstd` and `Expand-Zstd` take six parameter sets, so PowerShell's binder refuses `-InputObject` beside the file parameters and `-Dictionary` beside `-DictionaryPath`. The reference pages list every parameter with the refusals it raises and every property of each output type, with output from both hosts, and the [Error Reference](https://variably-constant.github.io/Zstd/docs/reference/error-reference/) lists all 20 error ids.
+The wiki's [reference pages](https://variably-constant.github.io/Zstd/docs/reference/) describe every parameter, its errors and the output. The [Error Reference](https://variably-constant.github.io/Zstd/docs/reference/error-reference/) lists all 20 error ids.
 
 ## Tested platforms
 
-Built from this repository's committed files with Rust 1.98.1, PoWerRuSt 1.0.0 and cargo-pwrs 1.0.0 from crates.io, the module's release build and clippy with warnings denied were clean, its 43 Rust unit tests passed, and the 94 tests of its Pester suite passed on Pester 6.2.0 in each Windows 11 host below. Windows Server 2019 ran the suite but for its two largest tests, against the Windows 11 build.
+The module has 45 Rust unit tests and 96 Pester tests. All of them pass on Windows 11, in each PowerShell version in this table. On Windows Server 2019, version 0.2.0 passed its Pester tests, without the two largest ones.
 
-| Platform | Hosts |
+| Platform | PowerShell versions |
 |---|---|
-| Windows 11 Pro 10.0.26200, x64, AMD Ryzen 9 7900X | PowerShell 7.6.9, Windows PowerShell 5.1.26100.9711, and for the suite PowerShell 7.4.20 and 7.5.11 |
-| Windows Server 2019 Standard Evaluation 10.0.17763, x64, without the Visual C++ Redistributable | PowerShell 7.6.6, Windows PowerShell 5.1.17763.2931 |
+| Windows 11 Pro 10.0.26300, x64, AMD Ryzen 9 7900X | PowerShell 7.7.1 and 7.6.9, Windows PowerShell 5.1.26100.10248 |
+| Windows Server 2019 Standard Evaluation 10.0.17763, x64, without the Visual C++ Redistributable, with version 0.2.0 | PowerShell 7.6.6, Windows PowerShell 5.1.17763.2931 |
 
-On Windows 11 the large-file check ran a 5 GiB file and its first 1 GiB through both cmdlets in both hosts: every expansion matched its source byte for byte, and each command's peak commit on 5 GiB was at most 1.22 times its peak on 1 GiB. Every example in the wiki ran in both hosts with the output shown.
+The 110 examples on the wiki's how-to, explanation and reference pages were run in PowerShell 7.7.1 and in Windows PowerShell 5.1, and both printed the output shown. The large-file test compressed and expanded a 5 GiB file and a 1 GiB file in both of these hosts. Every expanded file was identical to its source. For 5 GiB, each command committed at most 1.21 times as much memory as for 1 GiB.
 
-Timed there against ZstdSharp.Port 0.8.8 at level 3 on a 128 MiB log corpus and 128 MiB of System32 DLLs, 7 rounds in each host, with a median of 2.3 to 8.3 cores busy outside the run in each round: on files, the cmdlets compressed 1.23 to 1.67 times as fast as ZstdSharp on the calling thread, and expanded 1.24 to 1.26 times as fast in Windows PowerShell 5.1 and 1.03 to 1.07 times in PowerShell 7.6, where rounds went either way; on bytes, they compressed 1.41 to 1.50 times as fast in Windows PowerShell 5.1 and 0.93 to 0.95 times in PowerShell 7.6.
+This table compares the speed of the cmdlets with ZstdSharp.Port 0.8.8, which is zstd rewritten in C#. The cmdlets used libzstd 1.5.7. Both ran at level 3 on the calling thread, with 128 MiB of log lines and 128 MiB of DLLs:
 
-The wiki's [Tested Platforms](https://variably-constant.github.io/Zstd/docs/reference/tested-platforms/) has each run's machine, versions and results, and [Why Zstd](https://variably-constant.github.io/Zstd/docs/explanation/why-zstd/#speed-compared-with-zstdsharp-and-deflate) the timing tables. The repository's CI builds the module and runs the suite at every push, in both hosts on an x64 and an Arm64 Windows runner; the package's Arm64 library is the one CI built and tested from the released commit. Not run: Windows 10 and a CPU without BMI2.
+| Work | Windows PowerShell 5.1 | PowerShell 7.6 |
+|---|---|---|
+| Compressing files | 1.67 times as fast | 1.23 to 1.29 times as fast |
+| Expanding files | 1.24 to 1.26 times as fast | 1.03 to 1.07 times as fast, and slower in some rounds |
+| Compressing bytes | 1.41 to 1.50 times as fast | 0.93 to 0.95 times as fast |
+
+[Why Zstd](https://variably-constant.github.io/Zstd/docs/explanation/why-zstd/#speed-compared-with-zstdsharp-and-deflate) has all the results. The wiki's [Tested Platforms](https://variably-constant.github.io/Zstd/docs/reference/tested-platforms/) page lists every test with its computer and its versions.
+
+The repository's CI builds the module and runs all tests in both hosts, on an x64 and on an Arm64 Windows runner. The Arm64 library in the package comes from CI. The module has not been tested on Windows 10, or on a processor without the BMI2 instructions.
 
 ## Building from source
 
-The module builds from this repository with [PoWerRuSt](https://crates.io/crates/PoWerRuSt) 1.0.0 from crates.io, which `Cargo.toml` names, and with cargo-pwrs 1.0.0, the tool of the same release. It needs Rust 1.98 or later with the MSVC toolchain, as `Cargo.toml`'s `rust-version` requires, and LLVM's `clang-cl` on `PATH`, which `.cargo/config.toml` names as the C compiler of libzstd:
+You need Rust with the MSVC toolchain, and LLVM's `clang-cl` on `PATH`. rustup installs Rust 1.101.0 the first time you run a command in the repository, because `rust-toolchain.toml` names that version. You also need cargo-pwrs 1.2.0, the build tool of [PoWerRuSt](https://crates.io/crates/PoWerRuSt). These commands install cargo-pwrs, build the module, and check it:
 
 ```text
-cargo install cargo-pwrs --version 1.0.0 --locked
+cargo install cargo-pwrs --version 1.2.0 --locked
 cargo pwrs build --release
 cargo clippy --release --all-targets -- -D warnings
 cargo pwrs test --release
 ```
 
-The module folder is `target\pwrs\Zstd`. The wiki's [Building From Source](https://variably-constant.github.io/Zstd/docs/building/building-from-source/) lists what the build needs and what the folder holds, and [How To Run The Tests](https://variably-constant.github.io/Zstd/docs/building/how-to-run-the-tests/) what each test layer covers, the large-file check, and CI.
+The module is written to `target\pwrs\Zstd`. The wiki's [Building From Source](https://variably-constant.github.io/Zstd/docs/building/building-from-source/) page describes the build, and [How To Run The Tests](https://variably-constant.github.io/Zstd/docs/building/how-to-run-the-tests/) describes each test.
 
 ## Repository layout
 
 | Path | Role |
 |---|---|
-| `src/lib.rs` | the three cmdlets, and their Rust unit tests |
-| `tests/Zstd.Tests.ps1` | the Pester suite `cargo pwrs test` runs in both hosts |
-| `tests/LargeFile.Gate.ps1` | the 5 GiB large-file and memory check |
-| `wiki/content/docs` | the documentation, organized by the Diataxis framework: tutorials, how-to guides, explanations and reference pages, and a section for building from source |
-| `wiki/hugo.yaml`, `wiki/go.mod`, `wiki/go.sum`, `wiki/layouts`, `wiki/i18n` | the Hugo site the wiki is published as, on the Hextra theme |
-| `.cargo/config.toml` | the x86-64 baseline, the static C runtime and `clang-cl`, for every build of this repository |
-| `.github/workflows/ci.yml` | CI on an x64 and an Arm64 Windows runner: clippy, then `cargo pwrs test`, then the module folder uploaded, at every push to main and every pull request |
-| `.github/workflows/wiki-deploy.yml` | builds the wiki with Hugo and publishes it to GitHub Pages at every push to main |
-| `Cargo.toml`, `Cargo.lock` | the crate, `zstd-pwsh`, and the exact versions of its dependencies every build compiles |
-| `CHANGELOG.md` | what changed in each version |
-| `LICENSE` | MIT |
+| `src/lib.rs` | The three cmdlets and their Rust unit tests. |
+| `tests/Zstd.Tests.ps1` | The Pester tests, which `cargo pwrs test` runs in both hosts. |
+| `tests/LargeFile.Gate.ps1` | The test with a 5 GiB file, which also measures the memory. |
+| `wiki/content/docs` | The documentation: a tutorial, how-to guides, explanations, reference pages, and pages about building the module. |
+| `wiki/hugo.yaml`, `wiki/go.mod`, `wiki/go.sum`, `wiki/layouts`, `wiki/i18n` | The settings of the wiki's website, which is built with Hugo and the Hextra theme. |
+| `.cargo/config.toml` | The compiler options for every build. |
+| `rust-toolchain.toml` | The Rust version for every build, with clippy and rustfmt. |
+| `.github/workflows/ci.yml` | CI, which runs clippy and all tests on an x64 and an Arm64 Windows runner, for every push to a branch other than main and for every pull request. |
+| `.github/workflows/wiki-deploy.yml` | The workflow that publishes the wiki to GitHub Pages at every push to main. |
+| `Cargo.toml`, `Cargo.lock` | The Rust crate `zstd-pwsh`, and the exact versions of its dependencies. |
+| `CHANGELOG.md` | The changes in each version. |
+| `LICENSE` | The MIT license. |
 
 ## Wiki
 
-The documentation is published at [variably-constant.github.io/Zstd](https://variably-constant.github.io/Zstd/), built from [`wiki/content`](https://github.com/Variably-Constant/Zstd/tree/main/wiki/content) by the Diataxis framework: a tutorial, six how-to guides, four explanations, five reference pages (one for each cmdlet, the error ids, and the tested platforms), and two pages on building from source and running the tests. Every example on them was run in both hosts, with the output it printed. `.github/workflows/wiki-deploy.yml` builds it with Hugo and deploys it on every push to main, once the repository is public.
+The documentation is at [variably-constant.github.io/Zstd](https://variably-constant.github.io/Zstd/). It has a tutorial, six how-to guides, four explanations, five reference pages, and two pages about building and testing the module. Its source is in [`wiki/content`](https://github.com/Variably-Constant/Zstd/tree/main/wiki/content).
 
 ## Use of AI tools
 
@@ -137,8 +147,14 @@ The author used Claude (Anthropic) via the Claude Code CLI for code development 
 
 ## License
 
-MIT, in [LICENSE](https://github.com/Variably-Constant/Zstd/blob/main/LICENSE). The module compiles in libzstd 1.5.7, which Meta licenses under BSD or GPLv2, through the zstd, zstd-safe and zstd-sys crates, each BSD-3-Clause, and maps files with the memmap2 crate, MIT or Apache-2.0. cargo-pwrs writes the module's notices into its folder: `THIRD-PARTY-NOTICES.txt` at the root, for the assemblies PWRS compiles, and one under each of `runtimes\win-x64` and `runtimes\win-arm64`, with the license and license files of each crate compiled into that native library.
+This module has the MIT license, in [LICENSE](https://github.com/Variably-Constant/Zstd/blob/main/LICENSE). It contains this software:
+
+- libzstd 1.6.0, which Meta licenses under BSD or GPLv2.
+- The zstd, zstd-safe and zstd-sys crates, under BSD-3-Clause.
+- The memmap2 crate, under MIT or Apache-2.0.
+
+The module folder contains the notices for all software in it. `THIRD-PARTY-NOTICES.txt` in the module folder is for the .NET assemblies. The files of the same name in `runtimes\win-x64` and `runtimes\win-arm64` contain the licenses of the crates in each native library.
 
 ## Contributing
 
-Issues and pull requests go to [github.com/Variably-Constant/Zstd](https://github.com/Variably-Constant/Zstd). A change keeps `cargo clippy --release --all-targets -- -D warnings` clean and `cargo pwrs test --release` passing in both hosts, and an example added to the wiki shows the output it gave in both.
+Please open issues and pull requests at [github.com/Variably-Constant/Zstd](https://github.com/Variably-Constant/Zstd). Before you open a pull request, check that `cargo clippy --release --all-targets -- -D warnings` reports no warnings, and that `cargo pwrs test --release` passes in both hosts. If you add an example to the wiki, run it in both hosts and show its output.

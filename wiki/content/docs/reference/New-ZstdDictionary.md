@@ -5,7 +5,7 @@ weight: 3
 
 Trains a Zstandard dictionary from sample files. Source: `src/lib.rs`, `NewZstdDictionary`, `Samples` and `train`. `Get-Help New-ZstdDictionary -Online` opens this page.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping, except where its output is shown too.
+The examples were run in order, in an empty folder, in PowerShell 7.7.1 and in Windows PowerShell 5.1. The output shown is from PowerShell 7.7. Windows PowerShell 5.1 printed the same text with different column widths and line breaks, except where this page also shows its output.
 
 ## Syntax
 
@@ -19,15 +19,19 @@ New-ZstdDictionary [-Path] <string[]> [-DestinationPath] <string> [-MaxSize <int
 New-ZstdDictionary [-DestinationPath] <string> -LiteralPath <string[]> [-MaxSize <int>] [-Force] [-PassThru] [-WhatIf] [-Confirm] [<CommonParameters>]
 ```
 
-The two lines are the parameter sets: `Path` (the default) and `LiteralPath`.
+The two lines are the parameter sets, `Path` (the default) and `LiteralPath`. A parameter set is a group of parameters that you can use together.
 
 ## Description
 
-Each file `-Path` or `-LiteralPath` names is one sample, and files piped from `Get-ChildItem` or `Get-Item` bind to `-LiteralPath` by their `PSPath`. The samples are read into memory together, since libzstd's trainer takes them as one buffer, and the dictionary it trains, at most `-MaxSize` bytes, is written to `-DestinationPath` through a temporary file beside it that is renamed onto it only when complete.
+Each file in `-Path` or `-LiteralPath` is one sample. You can also pipe files from `Get-ChildItem` or `Get-Item`. If a sample cannot be read, the cmdlet writes an error record for it and trains on the other samples. All samples are read into memory, because libzstd's trainer needs them in one buffer.
 
-`-DestinationPath` is checked, and `-WhatIf` or `-Confirm` answered, before any sample is read: a folder is refused, and so is a file that exists, unless `-Force` is given. A sample that cannot be read gets its own error record, and training goes on with the rest. libzstd's trainer needs at least 7 samples and 8 bytes of them in all, and refuses 4294967295 bytes or more in all; a refusal is `ZstdDictionaryTrainingFailed`, with libzstd's reason, and nothing is written. Training is one call into libzstd, so a stop during it takes effect when it returns, and nothing is written then either.
+Before it reads any sample, the cmdlet checks `-DestinationPath` and applies `-WhatIf` or `-Confirm`. It writes an error if the destination is a folder, or if the file exists and you did not use `-Force`.
 
-The dictionary is in zstd's format: it begins with zstd's dictionary magic number and an id, which `-Verbose` reports and which every frame compressed with it records. [Dictionaries](Dictionaries.md) explains the format.
+libzstd builds the dictionary from the first three quarters of the samples and tests it on the rest. It needs at least 7 samples, with 8 bytes or more in the first three quarters of them. All samples together must have fewer than 4294967295 bytes. If libzstd cannot train a dictionary, the cmdlet writes the error `ZstdDictionaryTrainingFailed` with libzstd's reason, and no file.
+
+The dictionary has at most `-MaxSize` bytes. It is written to a temporary file in the destination's folder first. That file is renamed to the destination's name when it is complete. If you stop the command while libzstd is training, the command ends when the training is finished, and no file is written.
+
+The dictionary is in zstd's format. It begins with the magic number of that format and an id. `-Verbose` shows the id, and every frame that is compressed with the dictionary records it. [Dictionaries](Dictionaries.md) explains the format.
 
 ## Parameters
 
@@ -37,12 +41,12 @@ The dictionary is in zstd's format: it begins with zstd's dictionary magic numbe
 |---|---|
 | Type | `System.String[]` |
 | Parameter sets | `Path`: mandatory, position 0 |
-| Pipeline input | no |
-| Wildcards | accepted, which `Get-Help` reports |
-| Validation | not null or empty |
-| Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value; `ZstdInputNotFound` for a value that names nothing or whose wildcards match nothing; `ZstdPathNotResolved` for a path the session cannot resolve; `ZstdInputIsDirectory` for a folder; `ZstdReadFailed` for a file that cannot be opened or read; `ZstdOutOfMemory` for samples that cannot be held |
+| Pipeline input | No |
+| Wildcards | Accepted. `Get-Help` shows this too. |
+| Validation | Not null or empty |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a null or empty value. `ZstdInputNotFound` when there is no such file, or when no file matches the wildcards. `ZstdPathNotResolved` when PowerShell cannot resolve the path. `ZstdInputIsDirectory` for a folder. `ZstdReadFailed` when a file cannot be opened or read. `ZstdOutOfMemory` when there is not enough memory for the samples. |
 
-The sample files, each one sample. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location. Each value that fails gets its own error record, and training goes on with the rest.
+The sample files. Each file is one sample. You can use wildcard characters to select several files. A relative path starts at the current PowerShell location. The cmdlet writes an error for each file that fails, and trains on the other files.
 
 ### -LiteralPath
 
@@ -51,68 +55,68 @@ The sample files, each one sample. Wildcard characters select every file they ma
 | Type | `System.String[]` |
 | Aliases | `PSPath`, `LP` |
 | Parameter sets | `LiteralPath`: mandatory, named |
-| Pipeline input | by property name (`PSPath`, `LP`, `LiteralPath`) |
-| Validation | not null or empty |
-| Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value; `ZstdInputNotFound` for a file that is not there; `ZstdPathNotResolved` for a path the session cannot resolve to one path; `ZstdInputIsDirectory` for a folder; `ZstdReadFailed` for a file that cannot be opened or read; `ZstdOutOfMemory` for samples that cannot be held |
+| Pipeline input | By property name (`PSPath`, `LP`, `LiteralPath`) |
+| Validation | Not null or empty |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a null or empty value. `ZstdInputNotFound` when there is no such file. `ZstdPathNotResolved` when PowerShell cannot resolve the value to one path. `ZstdInputIsDirectory` for a folder. `ZstdReadFailed` when a file cannot be opened or read. `ZstdOutOfMemory` when there is not enough memory for the samples. |
 
-The sample files, each one sample, named exactly as written, wildcard characters included. A file piped from `Get-ChildItem` or `Get-Item` binds here by its `PSPath` property.
+The sample files. Each file is one sample. Each name is used exactly as you write it, so characters such as `*` and `?` are not wildcards here. When you pipe files from `Get-ChildItem` or `Get-Item`, PowerShell passes their `PSPath` property to this parameter.
 
 ### -DestinationPath
 
 | | |
 |---|---|
 | Type | `System.String` |
-| Parameter sets | all: mandatory, position 1 |
-| Pipeline input | no |
-| Validation | not null or empty |
-| Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value; `ZstdPathNotResolved` for a path the session cannot resolve to one path; `ZstdDestinationIsDirectory` for a folder; `ZstdDestinationExists` for a file that exists, without `-Force`; `ZstdWriteFailed` when the file cannot be written |
+| Parameter sets | All: mandatory, position 1 |
+| Pipeline input | No |
+| Validation | Not null or empty |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a null or empty value. `ZstdPathNotResolved` when PowerShell cannot resolve the value to one path. `ZstdDestinationIsDirectory` for a folder. `ZstdDestinationExists` when the file exists and you did not use `-Force`. `ZstdWriteFailed` when the file cannot be written. |
 
-The file to write the dictionary to. A folder is refused with `ZstdDestinationIsDirectory`, and a file that exists with `ZstdDestinationExists` unless `-Force` is given.
+The file to write the dictionary to. It cannot be a folder. If the file exists, use `-Force` to replace it.
 
 ### -MaxSize
 
 | | |
 |---|---|
 | Type | `System.Int32` |
-| Parameter sets | all |
-| Pipeline input | no |
+| Parameter sets | All |
+| Pipeline input | No |
 | Validation | 256 to 2147483647 |
-| Default | 112640, the zstd command line tool's default |
-| Refused with | `ParameterArgumentValidationError` from the binder outside 256 to 2147483647; `ZstdDictionaryTrainingFailed` when libzstd's trainer refuses the size for the samples given |
+| Default | 112640, the same as the zstd command line tool's |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a value outside 256 to 2147483647. `ZstdDictionaryTrainingFailed` when libzstd cannot train a dictionary of this size from the samples. |
 
-The largest dictionary to train, in bytes.
+The largest size of the dictionary, in bytes.
 
 ### -Force
 
 | | |
 |---|---|
 | Type | `System.Management.Automation.SwitchParameter` |
-| Parameter sets | all |
+| Parameter sets | All |
 
-Replaces a destination file that exists.
+Replaces the destination file if it exists.
 
 ### -PassThru
 
 | | |
 |---|---|
 | Type | `System.Management.Automation.SwitchParameter` |
-| Parameter sets | all |
+| Parameter sets | All |
 
-Writes the dictionary's `FileInfo`, as `Get-Item` gives it. Without it the cmdlet writes nothing to the pipeline.
+Returns a `FileInfo` object for the dictionary file, the same object that `Get-Item` returns. Without it, the cmdlet returns nothing.
 
 ### -WhatIf, -Confirm
 
-`-WhatIf` names the destination and does nothing more: no sample is read and nothing is written. `-Confirm` asks once, before any sample is read.
+`-WhatIf` shows the destination and does nothing more. No sample is read, and no file is written. `-Confirm` prompts once, before any sample is read.
 
 ## Inputs
 
-Any object with a `PSPath` property, such as the `System.IO.FileInfo` that `Get-ChildItem` writes, by property name to `-LiteralPath`.
+Any object with a `PSPath` property, such as the `System.IO.FileInfo` objects that `Get-ChildItem` returns. PowerShell passes the property to `-LiteralPath`.
 
 ## Outputs
 
-`System.IO.FileInfo`, one, with `-PassThru`.
+`System.IO.FileInfo`, one object, when you use `-PassThru`.
 
-Samples to train from: 300 small JSON records, and ten logs of 500 lines:
+These commands make samples for the examples, 300 small JSON files and ten logs of 500 lines:
 
 ```powershell
 New-Item -ItemType Directory -Path .\samples, .\logs | Out-Null
@@ -131,7 +135,7 @@ foreach ($part in 1..10) {
 }
 ```
 
-The `FileInfo` is the one `Get-Item` gives, with the provider's properties such as `PSPath`:
+The `FileInfo` object has PowerShell's own properties, such as `PSPath`, so you can pipe it to other commands:
 
 ```powershell
 $written = New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\members.dict -PassThru
@@ -178,7 +182,7 @@ BaseName            ScriptProperty System.Object BaseName {get=if ($this.Extensi
 VersionInfo         ScriptProperty System.Object VersionInfo {get=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($this.FullName);}
 ```
 
-In Windows PowerShell 5.1:
+This is the output in Windows PowerShell 5.1:
 
 ```text
 System.IO.FileInfo
@@ -217,9 +221,9 @@ VersionInfo       ScriptProperty System.Object VersionInfo {get=[System.Diagnost
 
 ## Examples
 
-The examples from the cmdlet's help, on the samples made above.
+These are the examples from the cmdlet's help, and two more. They use the samples made above.
 
-Train a dictionary from every sample a wildcard matches. Without `-PassThru` nothing is written to the pipeline:
+Train a dictionary from every sample that matches a wildcard. Without `-PassThru`, the cmdlet returns nothing:
 
 ```powershell
 New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\json.dict
@@ -232,7 +236,7 @@ Name      Length
 json.dict  21971
 ```
 
-Train from samples piped from `Get-ChildItem`, replacing that dictionary, and see what was trained:
+Pipe the samples from `Get-ChildItem`, replace the dictionary, and show the details with `-Verbose`:
 
 ```powershell
 Get-ChildItem .\samples -Filter *.json | New-ZstdDictionary -DestinationPath .\json.dict -Force -Verbose
@@ -256,7 +260,7 @@ Name      Length
 logs.dict  65536
 ```
 
-See what would be written:
+Preview the command with `-WhatIf`, which writes nothing:
 
 ```powershell
 New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\whatif.dict -WhatIf
@@ -268,7 +272,7 @@ What if: Performing the operation "New Dictionary" on target "Destination: C:\Te
 False
 ```
 
-A folder as the destination is refused before any sample is read:
+If the destination is a folder, the cmdlet writes an error before it reads any sample:
 
 ```powershell
 New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\samples -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -283,4 +287,4 @@ ZstdDestinationIsDirectory,Pwrs.Modules.Zstd.NewZstdDictionaryCommand
 
 ## Errors
 
-`ZstdInputNotFound`, `ZstdInputIsDirectory`, `ZstdReadFailed`, `ZstdPathNotResolved`, `ZstdDestinationExists`, `ZstdDestinationIsDirectory`, `ZstdWriteFailed`, `ZstdDictionaryTrainingFailed` and `ZstdOutOfMemory`, each described in the [Error Reference](Error-Reference.md). [How To Use A Dictionary](How-To-Use-A-Dictionary.md) shows training that fails.
+The cmdlet can write these errors: `ZstdInputNotFound`, `ZstdInputIsDirectory`, `ZstdReadFailed`, `ZstdPathNotResolved`, `ZstdDestinationExists`, `ZstdDestinationIsDirectory`, `ZstdWriteFailed`, `ZstdDictionaryTrainingFailed` and `ZstdOutOfMemory`. The [Error Reference](Error-Reference.md) describes each of them. [How To Use A Dictionary](How-To-Use-A-Dictionary.md) shows an example of training that fails.

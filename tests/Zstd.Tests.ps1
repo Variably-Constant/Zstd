@@ -210,8 +210,8 @@ Describe 'Compress-Zstd and Expand-Zstd on files' {
         Get-Digest (Expand-Zstd -InputObject ([System.IO.File]::ReadAllBytes($single))) | Should -Be (Get-Digest (New-Text 50))
     }
 
-    It 'reports a failed file and goes on with the rest' {
-        $inputs = Join-Path $TestDrive 'goes-on'
+    It 'reports a failed file and continues with the others' {
+        $inputs = Join-Path $TestDrive 'continues'
         $null = New-Item -ItemType Directory -Path $inputs
         $good = Join-Path $inputs 'good.txt'
         [System.IO.File]::WriteAllBytes($good, (New-Text 80))
@@ -472,7 +472,7 @@ Describe 'Compress-Zstd and Expand-Zstd on bytes' {
         $failures.Count | Should -Be 0
     }
 
-    It 'refuses a $null record with ZstdNoInput and goes on with the records around it' {
+    It 'refuses a $null record with ZstdNoInput and continues with the records around it' {
         $first = New-Text 300
         $second = New-Noise 400 11
         $message = 'No bytes were given: -InputObject takes a byte[], from the pipeline or by name.'
@@ -564,7 +564,7 @@ Describe 'Compress-Zstd and Expand-Zstd on bytes' {
         Get-Digest $restored | Should -Be (Get-Digest (Join-Bytes (New-Text 3000) $script:noise))
     }
 
-    It 'expands a first record whose frames record their size whole, and goes on with the records after it' {
+    It 'expands a first record whose frames record their size whole, and continues with the records after it' {
         $text = New-Text 3000
         $first = Compress-Zstd -InputObject $text
         $second = $script:noise, $text | Compress-Zstd
@@ -581,11 +581,11 @@ Describe 'Compress-Zstd and Expand-Zstd on bytes' {
         Get-Digest ($first, [byte[]]::new(0) | Expand-Zstd) | Should -Be (Get-Digest $text)
     }
 
-    It 'refuses bytes whose frame records a content size other than it holds' {
+    It 'refuses bytes whose frame records a content size that is not the size of its content' {
         # The magic number; a single-segment header with a one-byte content
         # size of 10, then of 3; one last raw block of the 5 bytes of hello.
         $cases = @(
-            @{ Frame = [byte[]] (0x28, 0xB5, 0x2F, 0xFD, 0x20, 0x0A, 0x29, 0x00, 0x00, 0x68, 0x65, 0x6C, 0x6C, 0x6F); Reason = 'a frame records a content size of 10 bytes and holds 5' }
+            @{ Frame = [byte[]] (0x28, 0xB5, 0x2F, 0xFD, 0x20, 0x0A, 0x29, 0x00, 0x00, 0x68, 0x65, 0x6C, 0x6C, 0x6F); Reason = 'a frame records a content size of 10 bytes and contains 5' }
             @{ Frame = [byte[]] (0x28, 0xB5, 0x2F, 0xFD, 0x20, 0x03, 0x29, 0x00, 0x00, 0x68, 0x65, 0x6C, 0x6C, 0x6F); Reason = 'Destination buffer is too small' }
         )
         foreach ($case in $cases) {
@@ -599,19 +599,18 @@ Describe 'Compress-Zstd and Expand-Zstd on bytes' {
     }
 
     It 'refuses a frame that ends with an empty block and records more than it holds, whole, piped and from a file' {
-        # The magic number; a header that asks for a window of 1 MiB and
+        # The magic number; a header that gives a window of 1 MiB and
         # records a content size of 6 in four bytes; a raw block of the 5
-        # bytes of hello; and an empty last block, at which libzstd does not
-        # check the size.
+        # bytes of hello; and an empty last block.
         $frame = [byte[]] (0x28, 0xB5, 0x2F, 0xFD, 0x80, 0x50, 0x06, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x68, 0x65, 0x6C, 0x6C, 0x6F, 0x01, 0x00, 0x00)
-        $reason = 'it is not valid zstd data (a frame records a content size of 6 bytes and holds 5).'
         $output = Expand-Zstd -InputObject $frame -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdInvalidData,$script:expandId"
-        $failures[0].Exception.Message | Should -Be "Cannot expand the input: $reason"
+        $failures[0].Exception.Message | Should -Be 'Cannot expand the input: it is not valid zstd data (a frame records a content size of 6 bytes and contains 5).'
         # Piped from a variable, the frame arrives a byte at a time and is
-        # fed to libzstd a chunk at a time.
+        # fed to libzstd a chunk at a time, which refuses the size itself.
+        $reason = 'it is not valid zstd data (Data corruption detected).'
         $output = $frame | Expand-Zstd -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures.Count | Should -Be 1
@@ -627,7 +626,7 @@ Describe 'Compress-Zstd and Expand-Zstd on bytes' {
     }
 
     It 'expands a chunk at a time a record whose frames record more than a byte[] holds' {
-        # The magic number; a header that asks for a window of 1 MiB and
+        # The magic number; a header that gives a window of 1 MiB and
         # records a content size of 3000000000 bytes in four bytes; one last
         # raw block of 5 bytes, which is all the frame holds.
         $frame = [byte[]] (0x28, 0xB5, 0x2F, 0xFD, 0x80, 0x50, 0x00, 0x5E, 0xD0, 0xB2, 0x29, 0x00, 0x00, 0x68, 0x65, 0x6C, 0x6C, 0x6F)
@@ -724,8 +723,8 @@ Describe 'Compress-Zstd and Expand-Zstd on bytes' {
 
     It 'takes the records the binder makes a byte[] of, and adds nothing to the binder''s refusals' {
         # -InputObject is declared byte[], so a number from 0 to 255 binds
-        # as a byte[] of one, and the binder refuses text or a larger
-        # number before the cmdlet sees it, as input it cannot bind.
+        # as a byte[] of one. The binder refuses text or a larger number as
+        # input it cannot bind, and does not pass it to the cmdlet.
         $packed = 1, 2, 3 | Compress-Zstd
         Get-Digest (Expand-Zstd -InputObject $packed) | Should -Be (Get-Digest ([byte[]] (1, 2, 3)))
         $output = 'text' | Expand-Zstd -ErrorVariable failures -ErrorAction SilentlyContinue
@@ -862,6 +861,17 @@ Describe 'New-ZstdDictionary' {
         @(Get-ChildItem -LiteralPath $TestDrive -Force).Count | Should -Be $before
     }
 
+    It 'refuses to train from samples whose first three quarters hold under 8 bytes, and leaves no file behind' {
+        $sample = Join-Path $TestDrive 'one-byte.txt'
+        [System.IO.File]::WriteAllText($sample, 'a')
+        $dictionary = Join-Path $TestDrive 'tiny.dict'
+        New-ZstdDictionary -LiteralPath (, $sample * 8) -DestinationPath $dictionary -ErrorVariable failures -ErrorAction SilentlyContinue
+        $failures.Count | Should -Be 1
+        $failures[0].FullyQualifiedErrorId | Should -Be "ZstdDictionaryTrainingFailed,$script:newId"
+        $failures[0].Exception.Message | Should -Be "Cannot train a dictionary from 8 samples of 8 bytes in all: libzstd reported 'Src size is incorrect'. Its trainer needs at least 7 samples, with 8 bytes or more in the first three quarters of them, and refuses 4294967295 bytes or more in all."
+        Test-Path -LiteralPath $dictionary | Should -BeFalse
+    }
+
     It 'reports the samples and the dictionary''s id on the verbose stream' {
         $dictionary = Join-Path $TestDrive 'verbose.dict'
         $records = @(New-ZstdDictionary -Path $script:all -DestinationPath $dictionary -Verbose 4>&1 |
@@ -882,6 +892,29 @@ Describe 'New-ZstdDictionary' {
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdDictionaryMismatch,$script:expandId"
         $failures[0].Exception.Message | Should -Be "Cannot expand the input: a frame in it needs dictionary $id, and no dictionary was given."
+    }
+}
+
+Describe 'Errors as .NET exceptions' {
+    It 'raises each kind of failure as the exception type its category names' {
+        $file = Join-Path $TestDrive 'typed.txt'
+        [System.IO.File]::WriteAllText($file, 'typed')
+        Compress-Zstd -Path $file
+        $cases = @(
+            @{ Type = 'System.Management.Automation.ItemNotFoundException'; Id = 'ZstdInputNotFound'; Run = { Expand-Zstd -LiteralPath (Join-Path $TestDrive 'missing.zst') -ErrorAction Stop } }
+            @{ Type = 'System.IO.InvalidDataException'; Id = 'ZstdInvalidData'; Run = { Expand-Zstd -InputObject ([byte[]] (1, 2, 3, 4, 5)) -ErrorAction Stop } }
+            @{ Type = 'System.IO.IOException'; Id = 'ZstdDestinationExists'; Run = { Compress-Zstd -Path $file -ErrorAction Stop } }
+            @{ Type = 'System.ArgumentException'; Id = 'ZstdNoDestination'; Run = { Expand-Zstd -Path $file -ErrorAction Stop } }
+            @{ Type = 'System.InvalidOperationException'; Id = 'ZstdBudgetTooSmall'; Run = { Compress-Zstd -InputObject ([byte[]]::new(1MB)) -Level 19 -MaxMemory 1MB -ErrorAction Stop } }
+        )
+        foreach ($case in $cases) {
+            $caught = $null
+            try { & $case.Run } catch { $caught = $_ }
+            $caught.FullyQualifiedErrorId | Should -BeLike "$($case.Id),*"
+            $caught.Exception.GetType().FullName | Should -Be $case.Type -Because $case.Id
+        }
+        $byType = try { Expand-Zstd -LiteralPath (Join-Path $TestDrive 'missing.zst') -ErrorAction Stop } catch [System.Management.Automation.ItemNotFoundException] { 'by type' } catch { 'not by type' }
+        $byType | Should -Be 'by type'
     }
 }
 
@@ -954,7 +987,7 @@ Describe 'Compress-Zstd and Expand-Zstd with a dictionary' {
         $cases = @(
             @{ Given = @{}; Told = 'no dictionary was given' }
             @{ Given = @{ DictionaryPath = $script:otherFile }; Told = "dictionary $($script:otherId) was given" }
-            @{ Given = @{ Dictionary = $script:raw }; Told = 'the dictionary given is raw content, which carries no id' }
+            @{ Given = @{ Dictionary = $script:raw }; Told = 'the dictionary given is raw content, which has no id' }
         )
         foreach ($case in $cases) {
             $given = $case.Given
@@ -990,7 +1023,7 @@ Describe 'Compress-Zstd and Expand-Zstd with a dictionary' {
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdDictionaryInvalid,$script:compressId"
         "$($failures[0].CategoryInfo.Category)" | Should -Be 'InvalidData'
-        $failures[0].Exception.Message | Should -Be "Cannot use '$brokenFile' as a dictionary: it begins with zstd's dictionary magic number, and libzstd refused its tables (Dictionary is corrupted)."
+        $failures[0].Exception.Message | Should -Be "Cannot use '$brokenFile' as a dictionary: it begins with zstd's dictionary magic number, but libzstd cannot read its tables (Dictionary is corrupted)."
         Test-Path -LiteralPath $out | Should -BeFalse
         Expand-Zstd -InputObject $script:doc -Dictionary $broken -ErrorVariable failures -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         $failures.Count | Should -Be 1
@@ -1017,7 +1050,7 @@ Describe 'Compress-Zstd and Expand-Zstd with a dictionary' {
 
 Describe 'The memory budget, -MaxMemory' {
     BeforeAll {
-        # A frame built by hand from RFC 8878 whose header asks for a
+        # A frame built by hand from RFC 8878 whose header gives a
         # window of 2^$WindowLog bytes, with one last raw block holding
         # $Data, of 256 bytes to 64 KiB. With -Sized the header records the
         # content size, in two bytes; without it, none.
@@ -1056,20 +1089,20 @@ Describe 'The memory budget, -MaxMemory' {
         (Get-Command New-ZstdDictionary).Parameters.ContainsKey('MaxMemory') | Should -BeFalse
     }
 
-    It 'refuses bytes whose frame asks for a window over 128 MiB without -MaxMemory, and expands them within a budget that holds it' {
+    It 'refuses bytes whose frame has a window over 128 MiB without -MaxMemory, and expands them when the budget is large enough' {
         $output = Expand-Zstd -InputObject $script:wide -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdWindowTooLarge,$script:expandId"
         "$($failures[0].CategoryInfo.Category)" | Should -Be 'LimitsExceeded'
-        $pattern = '^Cannot expand the input: a frame in it has a window of 268435456 bytes, more than the 134217728 bytes libzstd expands without -MaxMemory; -MaxMemory of (\d+) bytes or more lets it, with room besides for its result, which is held in memory twice\.$'
+        $pattern = '^Cannot expand the input: a frame in it has a window of 268435456 bytes, and the largest window without -MaxMemory is 134217728 bytes\. To expand it, use -MaxMemory with at least (\d+) bytes, plus twice the size of its result\.$'
         ($failures[0].Exception.Message -match $pattern) | Should -BeTrue -Because $failures[0].Exception.Message
         $needed = [long] $Matches[1]
         Get-Digest (Expand-Zstd -InputObject $script:wide -MaxMemory ($needed + 2 * $script:small.Length)) | Should -Be (Get-Digest $script:small)
         $output = Expand-Zstd -InputObject $script:wide -MaxMemory 64MB -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdWindowTooLarge,$script:expandId"
-        $failures[0].Exception.Message | Should -Match '^Cannot expand the input: a frame in it has a window of 268435456 bytes, which takes \d+ bytes to expand, more than -MaxMemory of 67108864 bytes\.$'
+        $failures[0].Exception.Message | Should -Match '^Cannot expand the input: a frame in it has a window of 268435456 bytes and needs \d+ bytes of memory to expand, more than -MaxMemory of 67108864 bytes\.$'
     }
 
     It 'expands bytes whose frames record their size straight into the byte[] written, whatever the window, counting that result once' {
@@ -1079,14 +1112,14 @@ Describe 'The memory budget, -MaxMemory' {
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdBudgetTooSmall,$script:expandId"
         "$($failures[0].CategoryInfo.Category)" | Should -Be 'LimitsExceeded'
-        $pattern = "^Cannot expand the input within -MaxMemory of 1048576 bytes: it needs about (\d+) bytes, $($script:small.Length) of them for its result, as its frames record, which is held in memory once, as the byte\[\] it is expanded into\.$"
+        $pattern = "^Cannot expand the input within -MaxMemory of 1048576 bytes: it needs about (\d+) bytes, $($script:small.Length) of them for its result\.$"
         ($failures[0].Exception.Message -match $pattern) | Should -BeTrue -Because $failures[0].Exception.Message
         $needed = [long] $Matches[1]
         Get-Digest (Expand-Zstd -InputObject $script:wideSized -MaxMemory $needed) | Should -Be (Get-Digest $script:small)
         $output = Expand-Zstd -InputObject $script:wideSized -MaxMemory ($needed - 1) -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures.Count | Should -Be 1
-        $failures[0].Exception.Message | Should -Be "Cannot expand the input within -MaxMemory of $($needed - 1) bytes: it needs about $needed bytes, $($script:small.Length) of them for its result, as its frames record, which is held in memory once, as the byte[] it is expanded into."
+        $failures[0].Exception.Message | Should -Be "Cannot expand the input within -MaxMemory of $($needed - 1) bytes: it needs about $needed bytes, $($script:small.Length) of them for its result."
     }
 
     It 'counts the result a frame records as held twice when its bytes arrive in pieces, and refuses it before expanding when it would not fit' {
@@ -1096,7 +1129,7 @@ Describe 'The memory budget, -MaxMemory' {
         [System.Array]::Copy($sized, 0, $head, 0, 20)
         [System.Array]::Copy($sized, 20, $tail, 0, $tail.Length)
         $head, $tail | Expand-Zstd -MaxMemory 1MB -ErrorVariable failures -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        ($failures[0].Exception.Message -match 'which takes (\d+) bytes to expand, more than -MaxMemory of 1048576 bytes\.$') | Should -BeTrue -Because $failures[0].Exception.Message
+        ($failures[0].Exception.Message -match 'needs (\d+) bytes of memory to expand, more than -MaxMemory of 1048576 bytes\.$') | Should -BeTrue -Because $failures[0].Exception.Message
         $needed = [long] $Matches[1] + 2 * $script:text.Length
         Get-Digest ($head, $tail | Expand-Zstd -MaxMemory $needed) | Should -Be (Get-Digest $script:text)
         $output = $head, $tail | Expand-Zstd -MaxMemory ($needed - 2) -ErrorVariable failures -ErrorAction SilentlyContinue
@@ -1104,29 +1137,29 @@ Describe 'The memory budget, -MaxMemory' {
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdBudgetTooSmall,$script:expandId"
         "$($failures[0].CategoryInfo.Category)" | Should -Be 'LimitsExceeded'
-        $failures[0].Exception.Message | Should -Be ("Cannot expand the input within -MaxMemory of $($needed - 2) bytes: its result of $($script:text.Length) bytes, as its frames record, would be held in memory twice, as it is built and as the byte[] written, and $($script:text.Length - 1) bytes of result is the most that fits.")
+        $failures[0].Exception.Message | Should -Be ("Cannot expand the input within -MaxMemory of $($needed - 2) bytes: its result is $($script:text.Length) bytes, and the largest result that fits is $($script:text.Length - 1) bytes. Two copies of the result are in memory: the one being built and the byte[] that is returned.")
     }
 
-    It 'stops expanding bytes whose result outgrows the budget' {
+    It 'stops expanding bytes when the result becomes larger than the budget allows' {
         $streamed = $script:text, $script:text | Compress-Zstd
         Expand-Zstd -InputObject $streamed -MaxMemory 1MB -ErrorVariable failures -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdWindowTooLarge,$script:expandId"
-        ($failures[0].Exception.Message -match 'which takes (\d+) bytes to expand, more than -MaxMemory of 1048576 bytes\.$') | Should -BeTrue -Because $failures[0].Exception.Message
+        ($failures[0].Exception.Message -match 'needs (\d+) bytes of memory to expand, more than -MaxMemory of 1048576 bytes\.$') | Should -BeTrue -Because $failures[0].Exception.Message
         $needed = [long] $Matches[1]
         $output = Expand-Zstd -InputObject $streamed -MaxMemory ($needed + 200000) -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdBudgetTooSmall,$script:expandId"
-        $failures[0].Exception.Message | Should -Be "Cannot expand the input within -MaxMemory of $($needed + 200000) bytes: its result is held in memory twice, as it is built and as the byte[] written, and it outgrew 100000 bytes, the most that fits."
+        $failures[0].Exception.Message | Should -Be "Cannot expand the input within -MaxMemory of $($needed + 200000) bytes: its result is larger than 100000 bytes, the largest that fits. Two copies of the result are in memory: the one being built and the byte[] that is returned."
         $whole = 2 * $script:text.Length
         Get-Digest (Expand-Zstd -InputObject $streamed -MaxMemory ($needed + 2 * $whole)) | Should -Be (Get-Digest (Join-Bytes $script:text $script:text))
     }
 
-    It 'writes a file in place when a frame''s window does not fit a chunk at a time and every frame records its content size, when the budget holds what that takes' {
+    It 'writes a file in place when a window is too large to expand a chunk at a time, every frame records its content size, and the budget is large enough' {
         $packed = Join-Path $TestDrive 'wide-sized.zst'
         [System.IO.File]::WriteAllBytes($packed, $script:wideSized)
         $restored = Join-Path $TestDrive 'wide-sized.bin'
-        $inPlace = "Expanding '$packed' in place: a frame in it has a window of 268435456 bytes, which does not fit a chunk at a time."
+        $inPlace = "Expanding '$packed' in place: a frame in it has a window of 268435456 bytes, which is too large to expand a chunk at a time."
         $verbose = @(Expand-Zstd -Path $packed -DestinationPath $restored -Verbose 4>&1 | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { $_.Message })
         @($verbose | Where-Object { $_ -eq $inPlace }).Count | Should -Be 1 -Because ($verbose -join ' | ')
         Get-Digest ([System.IO.File]::ReadAllBytes($restored)) | Should -Be (Get-Digest $script:small)
@@ -1136,11 +1169,11 @@ Describe 'The memory budget, -MaxMemory' {
         $verbose = @(Expand-Zstd -Path $packed -DestinationPath $restored -MaxMemory 1MB -Force -Verbose -ErrorVariable failures -ErrorAction SilentlyContinue 4>&1 | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { $_.Message })
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdWindowTooLarge,$script:expandId"
-        @($verbose | Where-Object { $_ -like "Cannot expand '$packed' in place: mapping it takes * bytes of page tables, and with them it needs about * bytes, more than -MaxMemory of 1048576 bytes." }).Count | Should -Be 1 -Because ($verbose -join ' | ')
+        @($verbose | Where-Object { $_ -like "Cannot expand '$packed' in place: with * bytes of page tables for its map, it needs about * bytes, more than -MaxMemory of 1048576 bytes." }).Count | Should -Be 1 -Because ($verbose -join ' | ')
         Get-Digest ([System.IO.File]::ReadAllBytes($restored)) | Should -Be (Get-Digest $script:small) -Because 'the file already there survives'
     }
 
-    It 'refuses a frame whose window does not fit a chunk at a time when writing in place does not fit the budget either' {
+    It 'refuses a frame whose window is too large to expand a chunk at a time when writing in place does not fit the budget either' {
         $packed = Join-Path $TestDrive 'wide-sized-tight.zst'
         [System.IO.File]::WriteAllBytes($packed, $script:wideSized)
         $restored = Join-Path $TestDrive 'wide-sized-tight.bin'
@@ -1164,18 +1197,18 @@ Describe 'The memory budget, -MaxMemory' {
         $stream.Dispose()
         $packed = Join-Path $TestDrive 'zeros.bin.zst'
         $fitted = Get-Fitted @(Compress-Zstd -Path $zeros -DestinationPath $packed -Level 1 -MaxMemory 1GB -Verbose 4>&1)
-        ($fitted[0] -match 'estimated at (\d+) bytes\.$') | Should -BeTrue -Because $fitted[0]
+        ($fitted[0] -match 'Estimated memory: (\d+) bytes\.$') | Should -BeTrue -Because $fitted[0]
         $mapped = [long] $Matches[1]
         $records = @(Compress-Zstd -Path $zeros -DestinationPath $packed -Level 1 -MaxMemory ($mapped - 1) -Force -Verbose 4>&1)
         $verbose = @($records | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { $_.Message })
-        $reading = "Reading '$zeros' a chunk at a time: mapping it takes * bytes of page tables, and with them compressing it needs about $mapped bytes, more than -MaxMemory of $($mapped - 1) bytes."
+        $reading = "Reading '$zeros' a chunk at a time and not mapping it: with * bytes of page tables for the map, compressing it needs about $mapped bytes, more than -MaxMemory of $($mapped - 1) bytes."
         @($verbose | Where-Object { $_ -like $reading }).Count | Should -Be 1 -Because ($verbose -join ' | ')
-        (Get-Fitted $records)[0] -match 'estimated at (\d+) bytes\.$' | Should -BeTrue
+        (Get-Fitted $records)[0] -match 'Estimated memory: (\d+) bytes\.$' | Should -BeTrue
         [long] $Matches[1] | Should -BeLessThan ($mapped - 1)
         $restored = Join-Path $TestDrive 'zeros.out'
         Expand-Zstd -Path $packed -DestinationPath $restored -MaxMemory 1MB -ErrorVariable failures -ErrorAction SilentlyContinue
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdWindowTooLarge,$script:expandId"
-        ($failures[0].Exception.Message -match 'which takes (\d+) bytes to expand') | Should -BeTrue -Because $failures[0].Exception.Message
+        ($failures[0].Exception.Message -match 'needs (\d+) bytes of memory to expand') | Should -BeTrue -Because $failures[0].Exception.Message
         $needed = [long] $Matches[1]
         $verbose = @(Expand-Zstd -Path $packed -DestinationPath $restored -MaxMemory $needed -Verbose 4>&1 | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { $_.Message })
         @($verbose | Where-Object { $_ -like '*in place*' }).Count | Should -Be 0 -Because ($verbose -join ' | ')
@@ -1191,7 +1224,7 @@ Describe 'The memory budget, -MaxMemory' {
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdWindowTooLarge,$script:expandId"
         $failures[0].TargetObject | Should -Be $packed
-        $pattern = "^Cannot expand '$([regex]::Escape($packed))': a frame in it has a window of 268435456 bytes, more than the 134217728 bytes libzstd expands without -MaxMemory; -MaxMemory of (\d+) bytes or more lets it\.$"
+        $pattern = "^Cannot expand '$([regex]::Escape($packed))': a frame in it has a window of 268435456 bytes, and the largest window without -MaxMemory is 134217728 bytes\. To expand it, use -MaxMemory with at least (\d+) bytes\.$"
         ($failures[0].Exception.Message -match $pattern) | Should -BeTrue -Because $failures[0].Exception.Message
         $needed = [long] $Matches[1]
         Test-Path -LiteralPath $restored | Should -BeFalse
@@ -1206,7 +1239,7 @@ Describe 'The memory budget, -MaxMemory' {
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdBudgetTooSmall,$script:compressId"
         "$($failures[0].CategoryInfo.Category)" | Should -Be 'LimitsExceeded'
-        $failures[0].Exception.Message | Should -Match '^Cannot compress the input within -MaxMemory of 4194304 bytes: at level 19 on the calling thread it needs about \d+ bytes, \d+ of them for its result of up to \d+ bytes, which is held in memory twice, as it is built and as the byte\[\] written\.$'
+        $failures[0].Exception.Message | Should -Match '^Cannot compress the input within -MaxMemory of 4194304 bytes: at level 19 on the calling thread it needs about \d+ bytes, \d+ of them for its result of at most \d+ bytes\. Two copies of the result are in memory: the one being built and the byte\[\] that is returned\.$'
         $packed = Join-Path $TestDrive 'budget-19.zst'
         Compress-Zstd -Path $script:source -DestinationPath $packed -Level 19 -MaxMemory 4MB -ErrorVariable failures -ErrorAction SilentlyContinue
         $failures.Count | Should -Be 1
@@ -1220,14 +1253,14 @@ Describe 'The memory budget, -MaxMemory' {
         $packed = Join-Path $TestDrive 'budget-workers.zst'
         $fitted = Get-Fitted @(Compress-Zstd -Path $script:source -DestinationPath $packed -Threads 8 -MaxMemory 64MB -Verbose -WarningVariable warnings -WarningAction SilentlyContinue 4>&1)
         $fitted.Count | Should -Be 1
-        ($fitted[0] -match '^Within -MaxMemory of 67108864 bytes: level 3 with (\d+) worker threads, estimated at (\d+) bytes\.$') | Should -BeTrue -Because $fitted[0]
+        ($fitted[0] -match '^Within -MaxMemory of 67108864 bytes: level 3 with (\d+) worker threads\. Estimated memory: (\d+) bytes\.$') | Should -BeTrue -Because $fitted[0]
         $workers = [int] $Matches[1]
         $estimate = [long] $Matches[2]
         $workers | Should -BeGreaterOrEqual 1
         $workers | Should -BeLessThan 8
         $estimate | Should -BeLessOrEqual 67108864
         $warnings.Count | Should -Be 1
-        $warnings[0].Message | Should -Be "Compressing '$script:source' with $workers of the 8 worker threads asked for, the most that fit -MaxMemory of 67108864 bytes: estimated at $estimate bytes."
+        $warnings[0].Message | Should -Be "Compressing '$script:source' with $workers worker threads instead of 8, because more do not fit -MaxMemory of 67108864 bytes. Estimated memory: $estimate bytes."
         $restored = Join-Path $TestDrive 'budget-workers.bin'
         Expand-Zstd -Path $packed -DestinationPath $restored
         (Get-FileHash -LiteralPath $restored -Algorithm SHA256).Hash | Should -Be $script:sourceHash
@@ -1241,9 +1274,9 @@ Describe 'The memory budget, -MaxMemory' {
         $data = New-Text 3000
         $without = Get-Fitted @(Compress-Zstd -InputObject $data -MaxMemory 1GB -Verbose 4>&1)
         $with = Get-Fitted @(Compress-Zstd -InputObject $data -Dictionary $dictionary -MaxMemory 1GB -Verbose 4>&1)
-        ($without[0] -match 'estimated at (\d+) bytes') | Should -BeTrue
+        ($without[0] -match 'Estimated memory: (\d+) bytes') | Should -BeTrue
         $bare = [long] $Matches[1]
-        ($with[0] -match 'estimated at (\d+) bytes') | Should -BeTrue
+        ($with[0] -match 'Estimated memory: (\d+) bytes') | Should -BeTrue
         ([long] $Matches[1] - $bare) | Should -BeGreaterThan (2 * $dictionary.Length) -Because 'the command''s copy, libzstd''s copy and its tables'
         $packed = Compress-Zstd -InputObject $data -Dictionary $dictionary
         $output = Expand-Zstd -InputObject $packed -Dictionary $dictionary -MaxMemory 2MB -ErrorVariable failures -ErrorAction SilentlyContinue
@@ -1251,7 +1284,7 @@ Describe 'The memory budget, -MaxMemory' {
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdBudgetTooSmall,$script:expandId"
         "$($failures[0].CategoryInfo.Category)" | Should -Be 'LimitsExceeded'
-        $failures[0].Exception.Message | Should -Match '^Cannot expand the input within -MaxMemory of 2097152 bytes: with its dictionary, expanding needs about \d+ bytes before any frame, \d+ of them for the dictionary\.$'
+        $failures[0].Exception.Message | Should -Match '^Cannot expand the input within -MaxMemory of 2097152 bytes: expanding with this dictionary needs about \d+ bytes before the first frame, \d+ of them for the dictionary\.$'
         $file = Join-Path $TestDrive 'budget-dictionary.zst'
         [System.IO.File]::WriteAllBytes($file, $packed)
         Expand-Zstd -Path $file -DestinationPath (Join-Path $TestDrive 'budget-dictionary.bin') -Dictionary $dictionary -MaxMemory 2MB -ErrorVariable failures -ErrorAction SilentlyContinue
@@ -1263,7 +1296,7 @@ Describe 'The memory budget, -MaxMemory' {
 
     It 'counts the frame of a single byte[] at its largest, twice' {
         $fitted = Get-Fitted @(Compress-Zstd -InputObject $script:text -MaxMemory 1GB -Verbose 4>&1)
-        ($fitted[0] -match '^Within -MaxMemory of 1073741824 bytes: level 3 with 0 worker threads, estimated at (\d+) bytes, and its result of up to (\d+) bytes, held in memory twice\.$') | Should -BeTrue -Because $fitted[0]
+        ($fitted[0] -match '^Within -MaxMemory of 1073741824 bytes: level 3 with 0 worker threads\. Estimated memory: (\d+) bytes, plus twice its result of at most (\d+) bytes\.$') | Should -BeTrue -Because $fitted[0]
         $working = [long] $Matches[1]
         $bound = [long] $Matches[2]
         $bound | Should -BeGreaterThan $script:text.Length
@@ -1272,20 +1305,20 @@ Describe 'The memory budget, -MaxMemory' {
         $output = Compress-Zstd -InputObject $script:text -MaxMemory ($working + 2 * $bound - 1) -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdBudgetTooSmall,$script:compressId"
-        $failures[0].Exception.Message | Should -Be ("Cannot compress the input within -MaxMemory of $($working + 2 * $bound - 1) bytes: at level 3 on the calling thread it needs about $($working + 2 * $bound) bytes, $(2 * $bound) of them for its result of up to $bound bytes, which is held in memory twice, as it is built and as the byte[] written.")
+        $failures[0].Exception.Message | Should -Be ("Cannot compress the input within -MaxMemory of $($working + 2 * $bound - 1) bytes: at level 3 on the calling thread it needs about $($working + 2 * $bound) bytes, $(2 * $bound) of them for its result of at most $bound bytes. Two copies of the result are in memory: the one being built and the byte[] that is returned.")
     }
 
-    It 'stops a stream of records whose frame outgrows the budget' {
+    It 'stops when the frame of several records becomes larger than the budget allows' {
         $first = New-Noise 1048576 21
         $second = New-Noise 1048576 22
         $fitted = Get-Fitted @($first, $second | Compress-Zstd -MaxMemory 1GB -Verbose 4>&1)
-        ($fitted[0] -match 'estimated at (\d+) bytes, and its result of up to \d+ bytes, held in memory twice\.$') | Should -BeTrue -Because $fitted[0]
+        ($fitted[0] -match 'Estimated memory: (\d+) bytes, plus twice its result of at most \d+ bytes\.$') | Should -BeTrue -Because $fitted[0]
         $budget = [long] $Matches[1] + 1MB
         $output = $first, $second | Compress-Zstd -MaxMemory $budget -ErrorVariable failures -ErrorAction SilentlyContinue
         $output | Should -BeNullOrEmpty
         $failures.Count | Should -Be 1
         $failures[0].FullyQualifiedErrorId | Should -Be "ZstdBudgetTooSmall,$script:compressId"
-        $failures[0].Exception.Message | Should -Be "Cannot compress the input within -MaxMemory of $budget bytes: its result is held in memory twice, as it is built and as the byte[] written, and it outgrew 524288 bytes, the most that fits."
+        $failures[0].Exception.Message | Should -Be "Cannot compress the input within -MaxMemory of $budget bytes: its result is larger than 524288 bytes, the largest that fits. Two copies of the result are in memory: the one being built and the byte[] that is returned."
     }
 }
 
@@ -1402,8 +1435,8 @@ Describe 'Stopping the cmdlets while they work' {
 
     It 'stops New-ZstdDictionary during training and writes no dictionary' {
         # Sixteen samples of about 1.4 MB each, text and then noise, which
-        # take libzstd's trainer a while; the stop comes once the verbose
-        # stream says training has begun.
+        # take libzstd's trainer a while. The stop comes when the verbose
+        # stream shows that training has begun.
         $samples = Join-Path $TestDrive 'stop-samples'
         $null = New-Item -ItemType Directory -Path $samples
         $text = New-Text 20000

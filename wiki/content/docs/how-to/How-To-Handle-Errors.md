@@ -3,15 +3,15 @@ title: How To Handle Errors
 weight: 5
 ---
 
-What a failure looks like, and how a script collects, stops on, or acts on one. Source: `src/lib.rs`, the functions that build error records, among them `failed`, `open_input`, `input_error`, `output_error`, `matched_files`, `check_destination`, `destination`, `dictionary_refused` and `training_failed`.
+This page shows what an error from the module contains. It also shows how a script can collect errors, stop at the first one, or handle one kind of error. Source: `src/lib.rs`, the functions that build error records, among them `failed`, `open_input`, `input_error`, `output_error`, `matched_files`, `check_destination`, `destination`, `dictionary_refused` and `training_failed`.
 
-Every failure the module reports is an error record with an id of its own and a category, listed in the [Error Reference](Error-Reference.md). A failure on one file is a non-terminating error: the command reports it and goes on with the next file. A dictionary that cannot be loaded is reported once, before any input is read, and the command then does nothing more.
+Each error has an id and a category. The [Error Reference](Error-Reference.md) lists them. If one file fails, the command writes an error record and continues with the next file. PowerShell calls this a non-terminating error. If the dictionary cannot be loaded, the command writes one error before it reads any input, and then does nothing more.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths.
+The examples were run in order, in an empty folder, in PowerShell 7.7.1 and in Windows PowerShell 5.1. The output shown is from PowerShell 7.7. Windows PowerShell 5.1 printed the same text with different column widths.
 
 ## Collecting errors and continuing
 
-`-ErrorVariable` collects the command's error records; `-ErrorAction SilentlyContinue` keeps them off the screen. Of three files, the missing one fails and the other two are written:
+`-ErrorVariable` puts the command's error records in a variable. `-ErrorAction SilentlyContinue` stops PowerShell from showing them. In this example, one of three files is missing, and the other two are compressed:
 
 ```powershell
 New-Item -ItemType Directory -Path .\in, .\out | Out-Null
@@ -31,7 +31,7 @@ b.txt.zst     19
 
 ## What an error record contains
 
-The id is the first part of `FullyQualifiedErrorId`. The target is the path the record is about; records about bytes on the pipeline have none:
+The id is the first part of `FullyQualifiedErrorId`. `TargetObject` is the path of the file that the error is about. It is empty for an error about bytes:
 
 ```powershell
 $failed[0] | Select-Object FullyQualifiedErrorId, CategoryInfo, TargetObject, @{ Name = 'Message'; Expression = { $_.Exception.Message } } | Format-List
@@ -39,19 +39,37 @@ $failed[0] | Select-Object FullyQualifiedErrorId, CategoryInfo, TargetObject, @{
 
 ```text
 FullyQualifiedErrorId : ZstdInputNotFound,Pwrs.Modules.Zstd.CompressZstdCommand
-CategoryInfo          : ObjectNotFound: (.\in\missing.txt:String) [Compress-Zstd], PwrsException
+CategoryInfo          : ObjectNotFound: (.\in\missing.txt:String) [Compress-Zstd], ItemNotFoundException
 TargetObject          : .\in\missing.txt
 Message               : Cannot find '.\in\missing.txt'.
 ```
 
+## Catching an error by its type
+
+Each kind of error has its own .NET exception type. A `catch` that names a type runs only for errors of that type. The [Error Reference](Error-Reference.md#exception-types) lists the types:
+
+```powershell
+try {
+    Expand-Zstd -Path .\out\missing.zst -ErrorAction Stop
+} catch [System.Management.Automation.ItemNotFoundException] {
+    'no such file: ' + $_.TargetObject
+} catch [System.IO.InvalidDataException] {
+    'damaged: ' + $_.TargetObject
+}
+```
+
+```text
+no such file: .\out\missing.zst
+```
+
 ## Stopping on the first error
 
-`-ErrorAction Stop` turns the first error into an exception that `try` and `catch` see:
+With `-ErrorAction Stop`, the first error becomes an exception. Use `try` and `catch` to handle it:
 
 ```powershell
 try {
     Compress-Zstd -Path .\in\a.txt -DestinationPath .\out -ErrorAction Stop
-    'not reached'
+    'this line does not run'
 } catch {
     $_.FullyQualifiedErrorId
     "$($_.CategoryInfo.Category)"
@@ -67,7 +85,7 @@ ResourceExists
 
 ## Acting on the error id
 
-The id says what went wrong without parsing the message. Here files already compressed are left alone, and anything else is raised again:
+A script can test the error id to find out what went wrong. This example prints a line for each compressed file that already exists, and raises any other error again:
 
 ```powershell
 'gamma' | Set-Content -Path .\in\c.txt
@@ -90,7 +108,7 @@ kept the existing C:\Temp\zstd-docs\out\b.txt.zst
 
 ## Errors from parameter binding
 
-Some arguments never reach the cmdlet. PowerShell's parameter binder checks the declared ranges and parameter sets first, and its errors carry its own ids. An argument out of range ends the command:
+PowerShell checks the arguments before the cmdlet runs. It checks each value against its allowed range, and it checks that the parameters may be used together. An error from these checks has one of PowerShell's own ids. A value outside its range ends the command:
 
 ```powershell
 try {
@@ -106,7 +124,7 @@ ParameterArgumentValidationError,Pwrs.Modules.Zstd.CompressZstdCommand
 Cannot validate argument on parameter 'Level'. The 23 argument is greater than the maximum allowed range of 22. Supply an argument that is less than or equal to 22 and then try the command again.
 ```
 
-A pipeline record the binder cannot make a `byte[]` of gets `InputObjectNotBound` and is skipped, while the records around it go through:
+PowerShell converts each object in the pipeline to a `byte[]`. If it cannot convert one, it writes the error `InputObjectNotBound` and skips that object. The cmdlet still gets the others:
 
 ```powershell
 $output = 'text', ([byte[]] (1, 2, 3)) | Compress-Zstd -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -119,4 +137,4 @@ InputObjectNotBound,Pwrs.Modules.Zstd.CompressZstdCommand
 1,2,3
 ```
 
-Two parameters from different parameter sets, such as `-InputObject` with `-DestinationPath`, or `-Dictionary` with `-DictionaryPath`, get `AmbiguousParameterSet`, and end the command.
+Some parameters cannot be used together, such as `-InputObject` with `-DestinationPath`, or `-Dictionary` with `-DictionaryPath`. A command that uses both ends with the error `AmbiguousParameterSet`.

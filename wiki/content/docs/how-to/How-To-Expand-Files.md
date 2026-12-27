@@ -3,15 +3,15 @@ title: How To Expand Files
 weight: 2
 ---
 
-`Expand-Zstd` on files: where the output goes, how several frames and several files are taken, and what it does with data that is not whole. Source: `src/lib.rs`, `ExpandZstd`, `Expansion` and the path helpers `named_files`, `default_name` and `destination`.
+This page shows how to expand files with `Expand-Zstd`: where the output is written, how a file with several frames is expanded, and what happens when the data is damaged or incomplete. Source: `src/lib.rs`, `ExpandZstd`, `Expansion` and the path helpers `named_files`, `default_name` and `destination`.
 
-Each file is expanded on its own into a temporary file beside the destination, which is renamed into place only once every frame in the input has expanded and passed its checksum. A file is expanded a mebibyte at a time, unless a frame's window is too large for that, in which case it is written in place (see below). A file that fails gets its own error record, leaves nothing behind, and the rest go on.
+Each file is expanded on its own. zstd data consists of frames, and a frame is one complete piece of it. The cmdlet writes the output to a temporary file in the destination's folder. When every frame in the input has been expanded without an error, it renames that file to the destination's name. If a file cannot be expanded, the cmdlet removes the temporary file, writes an error record, and continues with the remaining files.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths.
+The examples were run in order, in an empty folder, in PowerShell 7.7.1 and in Windows PowerShell 5.1. The output shown is from PowerShell 7.7. Windows PowerShell 5.1 printed the same text with different column widths.
 
 ## Some files to expand
 
-Three logs, compressed into a folder:
+These commands make three log files and compress them into a folder:
 
 ```powershell
 $random = [System.Random]::new(7)
@@ -36,7 +36,7 @@ worker.log.zst  50813
 
 ## One file, written to the same folder
 
-Without `-DestinationPath`, the output goes beside the input under its name without `.zst`:
+Without `-DestinationPath`, the output is written to the same folder as the input. Its name is the input's name without `.zst`:
 
 ```powershell
 Expand-Zstd -Path .\archive\api.log.zst -PassThru | Select-Object Name, Length
@@ -50,7 +50,7 @@ api.log 242415
 
 ## Every file a wildcard matches, into a folder
 
-A `-DestinationPath` that names an existing folder receives each file under its default name:
+When `-DestinationPath` is a folder that exists, each output is written into that folder under its default name:
 
 ```powershell
 New-Item -ItemType Directory -Path .\restored | Out-Null
@@ -65,7 +65,7 @@ web.log    242542
 worker.log 242567
 ```
 
-Each one matches its source byte for byte:
+Each expanded file has the same content as the original. This command compares their hashes:
 
 ```powershell
 Get-ChildItem .\logs | ForEach-Object {
@@ -86,7 +86,7 @@ worker.log      True
 
 ## Files piped from Get-ChildItem
 
-A file piped from `Get-ChildItem` or `Get-Item` binds to `-LiteralPath` by its `PSPath` property. The files are in `.\restored` already, so this run needs `-Force`:
+You can pipe files from `Get-ChildItem` or `Get-Item`. PowerShell passes the `PSPath` property of each file to `-LiteralPath`. The example above already wrote these files to `.\restored`, so this one needs `-Force`:
 
 ```powershell
 Get-ChildItem .\archive -Filter *.zst | Expand-Zstd -DestinationPath .\restored -Force -PassThru | Select-Object Name, Length
@@ -102,7 +102,7 @@ worker.log 242567
 
 ## A destination that does not exist
 
-A `-DestinationPath` that is not an existing folder names one file, whatever it looks like:
+When `-DestinationPath` is not a folder that exists, it is the name of the output file, even if it looks like the name of a folder:
 
 ```powershell
 Expand-Zstd -Path .\archive\web.log.zst -DestinationPath .\unpacked -PassThru | Select-Object Name, Length
@@ -116,11 +116,11 @@ unpacked 242542
 True
 ```
 
-As with `Compress-Zstd`, only the first input of a command may take such a file; a second is refused with `ZstdDestinationReused`.
+Only the first input of a command can be written to that file. For a second input, the cmdlet writes the error `ZstdDestinationReused`, as `Compress-Zstd` does.
 
 ## A name without .zst
 
-The default name drops `.zst`, so a file named otherwise has none, and needs `-DestinationPath`:
+The default name is the input's name without `.zst`. If the input's name does not end in `.zst`, there is no default name, and you must give `-DestinationPath`:
 
 ```powershell
 Copy-Item .\archive\api.log.zst .\api.bin
@@ -139,11 +139,11 @@ Name             Length
 api-from-bin.log 242415
 ```
 
-The name is only for the default destination: the file's content decides whether it is zstd data.
+The cmdlet uses the input's name only for the default destination. It checks the content of the file to find out whether it is zstd data.
 
 ## Several frames in one file
 
-zstd data can hold several frames one after another, which is what joining two `.zst` files end to end makes. `Expand-Zstd` expands every frame, in order, into one output:
+One file can contain several frames, one after another. You get such a file when you join two `.zst` files. `Expand-Zstd` expands every frame, in order, into one output:
 
 ```powershell
 [byte[]] $two = [System.IO.File]::ReadAllBytes("$PWD\archive\api.log.zst") + [System.IO.File]::ReadAllBytes("$PWD\archive\web.log.zst")
@@ -161,7 +161,11 @@ True
 
 ## A frame with a window over 128 MiB
 
-A frame expanded a mebibyte at a time needs a window of recent output as large as its header asks for, and without `-MaxMemory` a window over 128 MiB, libzstd's own limit, does not fit. The largest window any level of this module writes is 128 MiB, at level 22, so this concerns frames written elsewhere. A file with such a frame is written in place when every frame in it records its content size: libzstd then writes into a map of the output, and needs no window of its own. This frame is built by hand from RFC 8878: its header asks for a window of 256 MiB and records its content size, and one raw block holds 300 bytes of text:
+To expand a frame, libzstd keeps the most recent part of the output in memory. That part is called the window, and the header at the start of the frame gives its size. Without `-MaxMemory`, the largest window libzstd accepts is 128 MiB. The largest window this module writes is also 128 MiB, at level 22. A larger window is only found in a file made with another tool.
+
+`Expand-Zstd` can still expand such a file if every frame in it records the size of its content. The cmdlet adds up those sizes, makes a temporary file of that length, and maps the file into memory. libzstd then writes straight into the file and reads the earlier output from it, so it needs no window of its own. These pages call this writing in place.
+
+The frame in this example is built by hand from RFC 8878, the specification of the zstd format. Its header gives a window of 256 MiB and records the content size. Its one block contains 300 bytes of text that are not compressed:
 
 ```powershell
 [byte[]] $text = [System.Text.Encoding]::ASCII.GetBytes(('in place ' * 40).Substring(0, 300))
@@ -173,12 +177,12 @@ Expand-Zstd -Path .\sized.zst -Verbose
 
 ```text
 VERBOSE: Performing the operation "Expand File" on target "Item: C:\Temp\zstd-docs\sized.zst Destination: C:\Temp\zstd-docs\sized".
-VERBOSE: Expanding 'C:\Temp\zstd-docs\sized.zst' in place: a frame in it has a window of 268435456 bytes, which does not fit a chunk at a time.
+VERBOSE: Expanding 'C:\Temp\zstd-docs\sized.zst' in place: a frame in it has a window of 268435456 bytes, which is too large to expand a chunk at a time.
 VERBOSE: Expanded 'C:\Temp\zstd-docs\sized.zst' (311 bytes) to 'C:\Temp\zstd-docs\sized' (300 bytes).
 300
 ```
 
-A frame that records no content size cannot be written in place, since the length of the output is not known before it is expanded. This one asks for a window of 256 MiB, records no content size, and one raw block holds the five bytes of `hello`:
+A frame that does not record its content size cannot be written in place, because the length of the output is not known before the frame is expanded. The header of this frame gives a window of 256 MiB and no content size. Its one block contains the five bytes of `hello`, not compressed:
 
 ```powershell
 [byte[]] $wide = 0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x90, 0x29, 0x00, 0x00, 0x68, 0x65, 0x6C, 0x6C, 0x6F
@@ -191,11 +195,11 @@ Test-Path .\wide
 
 ```text
 ZstdWindowTooLarge,Pwrs.Modules.Zstd.ExpandZstdCommand
-Cannot expand 'C:\Temp\zstd-docs\wide.zst': a frame in it has a window of 268435456 bytes, more than the 134217728 bytes libzstd expands without -MaxMemory; -MaxMemory of 273119008 bytes or more lets it.
+Cannot expand 'C:\Temp\zstd-docs\wide.zst': a frame in it has a window of 268435456 bytes, and the largest window without -MaxMemory is 134217728 bytes. To expand it, use -MaxMemory with at least 273119008 bytes.
 False
 ```
 
-The message names the budget that lets it. With `-MaxMemory` at least that, the frame is expanded a mebibyte at a time:
+With at least that much memory, the cmdlet expands the frame:
 
 ```powershell
 Expand-Zstd -Path .\wide.zst -MaxMemory 512MB
@@ -208,7 +212,7 @@ hello
 
 ## Corrupt, truncated or empty data
 
-Every frame the module writes carries a checksum of its content, which libzstd checks as it expands. Here one byte in the middle of a frame is flipped:
+Every frame this module writes contains a checksum, a number computed from the content. When libzstd expands the frame, it computes the number again and compares the two. This example changes one byte in the middle of a frame:
 
 ```powershell
 [byte[]] $broken = [System.IO.File]::ReadAllBytes("$PWD\archive\api.log.zst")
@@ -226,9 +230,9 @@ Cannot expand 'C:\Temp\zstd-docs\broken.log.zst': it is not valid zstd data (Res
 False
 ```
 
-The text in parentheses is libzstd's own. No `broken.log` is left behind: the partial output went to a temporary file, which was removed.
+The text in parentheses is libzstd's own message. There is no file `broken.log`, because the output was written to a temporary file, and the cmdlet removed that file after the error.
 
-A file cut short ends inside a frame:
+This file contains only the first 1000 bytes of a frame:
 
 ```powershell
 [byte[]] $cut = [System.IO.File]::ReadAllBytes("$PWD\archive\web.log.zst")[0..999]
@@ -241,7 +245,7 @@ $failed.Exception.Message
 Cannot expand 'C:\Temp\zstd-docs\cut.log.zst': it is not valid zstd data (the data ends inside a frame).
 ```
 
-And an empty file holds no frame at all:
+An empty file does not contain a frame:
 
 ```powershell
 New-Item -ItemType File -Path .\empty.log.zst | Out-Null
@@ -250,7 +254,7 @@ $failed.Exception.Message
 ```
 
 ```text
-Cannot expand 'C:\Temp\zstd-docs\empty.log.zst': it is empty, and zstd data holds at least one frame.
+Cannot expand 'C:\Temp\zstd-docs\empty.log.zst': it is empty, and zstd data contains at least one frame.
 ```
 
-All three are `ZstdInvalidData`. The [Error Reference](Error-Reference.md) lists every id, and the [Expand-Zstd reference](Expand-Zstd.md) every parameter.
+All three errors have the id `ZstdInvalidData`. The [Error Reference](Error-Reference.md) lists every error id. The [Expand-Zstd reference](Expand-Zstd.md) describes every parameter.

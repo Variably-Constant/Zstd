@@ -3,17 +3,17 @@ title: How To Choose A Level And Threads
 weight: 6
 ---
 
-What `-Level` and `-Threads` do to the output of `Compress-Zstd`, and how `-MaxMemory` fits the threads. Source: `src/lib.rs`, `Settings`, `compress`, `compress_stable`, `fit` and `report_fit`.
+This page shows how `-Level` and `-Threads` change the output of `Compress-Zstd`, and how `-MaxMemory` limits the number of threads. Source: `src/lib.rs`, `Settings`, `compress`, `compress_stable`, `fit` and `report_fit`.
 
-`-Level` takes 1 to 22 and defaults to 3, libzstd's own default. Higher levels search harder for repeated data, which takes longer and more memory. Its memory, and the speed of its file paths at levels 3 and 19, were measured on a 5 GiB file, in [Streaming And Memory](Streaming-And-Memory.md).
+`-Level` is a number from 1 to 22. The default is 3, which is also libzstd's own default. At a higher level, libzstd searches harder for repeated data, which takes more time and more memory. [Streaming And Memory](Streaming-And-Memory.md) gives the memory and the speed measured at levels 3 and 19 on a 5 GiB file.
 
-`-Threads` takes 0 to 256. The default, 0, compresses on the calling thread. From 1 up, libzstd compresses on that many worker threads of its own.
+`-Threads` is a number from 0 to 256. The default is 0. The cmdlet then compresses on the thread it runs on, which these pages call the calling thread. With 1 or more, libzstd starts that many worker threads, and they do the compression.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both.
+The examples were run in order in PowerShell 7.7.1 and in Windows PowerShell 5.1. Both printed the output shown.
 
 ## Sizes by level
 
-A log of 20000 lines:
+These commands make a log of 20000 lines:
 
 ```powershell
 $random = [System.Random]::new(42)
@@ -28,6 +28,8 @@ $log.Length
 ```text
 693509
 ```
+
+This example compresses the log at eight levels:
 
 ```powershell
 foreach ($level in 1, 3, 6, 9, 12, 15, 19, 22) {
@@ -48,11 +50,11 @@ Level  Bytes
    22  92214
 ```
 
-For this file, level 19 finds everything level 22 does. What each level buys depends on the data, so try yours: the sizes are exact and cost nothing to check.
+For this file, level 22 gives the same size as level 19. The sizes depend on the data, so test the levels on your own files.
 
 ## Worker threads
 
-On this file, the calling thread and 1, 2 and 8 workers write the same bytes. The first 16 hex digits of each frame's SHA-256 show it:
+For this file, the output is the same on the calling thread and with 1, 2 and 8 worker threads. The last column shows the first 16 hex digits of each frame's SHA-256 hash:
 
 ```powershell
 function Get-Sha256([byte[]] $Bytes) {
@@ -73,7 +75,7 @@ Threads Bytes Sha256
       8 92214 D886A68EF95CEDC3
 ```
 
-With workers, libzstd cuts larger input into jobs and compresses them side by side, and each job reaches back only part of the way into the one before it. The same log written twenty times over is 14 MB, several jobs at level 3:
+With worker threads, libzstd splits a larger input into parts and compresses several parts at the same time. libzstd calls each part a job. This example joins 20 copies of the log into 14 MB of data. At level 3 that is several jobs:
 
 ```powershell
 $buffer = [System.IO.MemoryStream]::new()
@@ -97,13 +99,15 @@ Threads  Bytes Sha256
       8 229005 BDE792736B7CEB73
 ```
 
-Two things show here. The number of workers did not change the output: 1, 2 and 8 wrote identical frames. A run on two 128 MiB inputs found the same for 1, 2, 8 and 24 workers at levels 3 and 19, and on their first 32 MiB at level 22. The calling thread and the workers can write different frames, though, and on data that repeats every 693509 bytes the calling thread, which keeps each repeat in reach, found far more. Any of these frames expands to the same bytes.
+The number of worker threads did not change the output: 1, 2 and 8 workers wrote identical frames. A test with two inputs of 128 MiB gave the same result for 1, 2, 8 and 24 workers at levels 3 and 19. A test with the first 32 MiB of those inputs gave the same result at level 22.
 
-Workers also hold more memory. `-Threads 8` at level 19 committed about 1.4 GB above what the host held on its own, on a 1 GiB file, where level 3 on the calling thread committed 3 to 4 MB ([Streaming And Memory](Streaming-And-Memory.md)).
+The calling thread wrote a smaller frame than the workers did. This data repeats every 693509 bytes. The calling thread can refer back to the copy before the one it is compressing. A job can refer back to only a small part of the data before it, so it finds fewer repeats. All of these frames expand to the same bytes.
+
+Worker threads also need more memory. On a 1 GiB file, `-Threads 8` at level 19 committed about 1.4 GB, and level 3 on the calling thread committed 2 to 8 MB. Committed memory is memory that Windows must keep in RAM or in the page file. Both numbers leave out what PowerShell itself had committed. [Streaming And Memory](Streaming-And-Memory.md) describes the measurement.
 
 ## Worker threads within a memory budget
 
-With `-MaxMemory`, the command takes as many of the worker threads asked for as fit the budget, from libzstd's own estimates, before any work starts. libzstd allocates its workers' input buffers whole at the start, sized by the level's window and the number of workers rather than by the input, so workers at a high level take a lot of memory even for a small input. The verbose stream reports what the command was fitted to:
+With `-MaxMemory`, the cmdlet estimates the memory before it starts to compress, and uses as many of the worker threads as fit. libzstd allocates the input buffers of all its workers when it starts. Their size depends on the level and on the number of workers, and not on the size of the input. Workers at a high level therefore need a lot of memory even for a small input. `-Verbose` shows the level, the number of worker threads and the estimate:
 
 ```powershell
 Compress-Zstd -InputObject $big -Level 19 -Threads 8 -MaxMemory 1TB -Verbose 4>&1 |
@@ -111,13 +115,13 @@ Compress-Zstd -InputObject $big -Level 19 -Threads 8 -MaxMemory 1TB -Verbose 4>&
 ```
 
 ```text
-Within -MaxMemory of 1099511627776 bytes: level 19 with 8 worker threads, estimated at 500564118 bytes, and its result of up to 13924360 bytes, held in memory twice.
+Within -MaxMemory of 1099511627776 bytes: level 19 with 8 worker threads. Estimated memory: 500564126 bytes, plus twice its result of at most 13924360 bytes.
 Compressed 13870180 bytes to 93325 bytes at level 19 with 8 worker threads.
 ```
 
-Eight workers at level 19 are estimated at about 500 MB for an input of 14 MB, most of it libzstd's input buffers.
+The estimate for 8 workers at level 19 is about 500 MB for an input of 14 MB. Most of that is libzstd's input buffers.
 
-When fewer workers fit than were asked for, a warning names how many, the estimate and the budget. `-WarningVariable` collects it even under `-WarningAction SilentlyContinue`:
+If the worker threads do not all fit, the cmdlet uses fewer of them and writes a warning. The warning gives both numbers of threads, the budget and the estimate. `-WarningVariable` collects the warning, even with `-WarningAction SilentlyContinue`:
 
 ```powershell
 $frame = Compress-Zstd -InputObject $big -Level 19 -Threads 8 -MaxMemory 400MB -WarningVariable warned -WarningAction SilentlyContinue
@@ -126,17 +130,17 @@ $frame.Length
 ```
 
 ```text
-Compressing the input with 4 of the 8 worker threads asked for, the most that fit -MaxMemory of 419430400 bytes: estimated at 362152086 bytes, and its result of up to 13924360 bytes, held in memory twice.
+Compressing the input with 4 worker threads instead of 8, because more do not fit -MaxMemory of 419430400 bytes. Estimated memory: 362152094 bytes, plus twice its result of at most 13924360 bytes.
 93325
 ```
 
-The frame from four workers is 93325 bytes, as from eight.
+The frame from 4 workers is 93325 bytes, the same size as the frame from 8.
 
-A budget that even one worker, or the calling thread, does not fit is refused with `ZstdBudgetTooSmall`; the [Compress-Zstd reference](Compress-Zstd.md) shows one.
+If not even one worker fits, or the calling thread does not fit, the cmdlet writes the error `ZstdBudgetTooSmall`. The [Compress-Zstd reference](Compress-Zstd.md) shows an example.
 
 ## Out of range
 
-A count beyond 256 is refused by the parameter's range before the cmdlet runs:
+PowerShell checks the value of `-Threads` before the cmdlet runs. A value over 256 is an error:
 
 ```powershell
 try {

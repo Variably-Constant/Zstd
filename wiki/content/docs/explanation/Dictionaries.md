@@ -3,13 +3,15 @@ title: Dictionaries
 weight: 4
 ---
 
-What a dictionary is, the two kinds the module takes, and how a frame names the one it needs. Source: `src/lib.rs`, `Dictionary`, `given_dictionary`, `refusal` and `NewZstdDictionary`.
+This page explains what a dictionary is, which two kinds the module accepts, and how a frame records the dictionary it needs. Source: `src/lib.rs`, `Dictionary`, `given_dictionary`, `refusal` and `NewZstdDictionary`.
 
 ## What a dictionary does
 
-zstd compresses by finding data it has seen before and referring back to it. At the start of an input it has seen nothing, so a small input, a few hundred bytes of JSON, has almost nothing to refer back to and barely shrinks. A dictionary is data both sides agree on beforehand: the compressor may refer into it from the first byte, and the expander, holding the same dictionary, follows those references. One trained from samples of a kind of data holds what those samples share, such as field names and repeated values.
+zstd makes data smaller by finding parts that repeat. It writes a repeated part as a reference to the earlier copy. At the start of an input there is no earlier data. A small input, such as a few hundred bytes of JSON, therefore has few repeats and becomes only a little smaller.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, and printed the same in both apart from line wrapping. They train on 300 small JSON records:
+A dictionary is extra data that is available from the start. The compressor can refer to it from the first byte. The expander needs the same dictionary, because the references point into it. A dictionary trained from samples contains what the samples have in common, such as field names and repeated values.
+
+The examples were run in order in PowerShell 7.7.1 and in Windows PowerShell 5.1. Both printed the same text with different line breaks. These commands make 300 small JSON files and train a dictionary from them:
 
 ```powershell
 New-Item -ItemType Directory -Path .\samples | Out-Null
@@ -30,9 +32,9 @@ VERBOSE: Wrote dictionary 1027205458, 21971 bytes, to 'C:\Temp\zstd-docs\users.d
 
 ## Two kinds
 
-The module takes a dictionary in either of two forms, from a file with `-DictionaryPath` or as bytes with `-Dictionary`, and tells them apart by their first bytes.
+The module accepts two kinds of dictionary. You can give either kind as a file with `-DictionaryPath`, or as bytes with `-Dictionary`. The first bytes of the dictionary show which kind it is.
 
-A dictionary in zstd's format, which is what `New-ZstdDictionary` trains, begins with zstd's dictionary magic number, `0xEC30A437` stored little-endian, and then a four-byte id. After those come tables that set libzstd up for the data it was trained on, and then content to refer into:
+The first kind is a dictionary in zstd's format. `New-ZstdDictionary` writes this kind. It begins with a fixed number, `0xEC30A437`, which is called the magic number and marks the format. A four-byte id follows. Both are stored with the lowest byte first. After the id come tables that prepare libzstd for this kind of data, and then the content that frames can refer to:
 
 ```powershell
 [byte[]] $dictionary = [System.IO.File]::ReadAllBytes("$PWD\users.dict")
@@ -45,11 +47,11 @@ A dictionary in zstd's format, which is what `New-ZstdDictionary` trains, begins
 1027205458
 ```
 
-Any other bytes are raw content: nothing but data to refer into, as if it came just before the input. Raw content has no id and no tables.
+The second kind is raw content, which is any other data. A frame can refer to it as if it came just before the input. Raw content has no id and no tables.
 
 ## A frame names its dictionary
 
-A frame compressed with a dictionary in zstd's format records the dictionary's id in its header. Here the header's descriptor byte, `27`, says a four-byte dictionary id follows, and it is `52 E9 39 3D`, which is 1027205458 read little-endian:
+When a frame is compressed with a dictionary in zstd's format, the header at the start of the frame records the dictionary's id. The fifth byte of the header is the descriptor byte, which shows which fields follow. In this frame it is `27`, which means that a four-byte dictionary id follows. The id is `52 E9 39 3D`. Read with the lowest byte first, that is 1027205458:
 
 ```powershell
 [byte[]] $one = [System.IO.File]::ReadAllBytes("$PWD\samples\user42.json")
@@ -61,7 +63,7 @@ A frame compressed with a dictionary in zstd's format records the dictionary's i
 28-B5-2F-FD-27-52-E9-39-3D-62
 ```
 
-That is how `Expand-Zstd` knows which dictionary a frame needs, and why a missing or different one is refused with `ZstdDictionaryMismatch`, naming the id:
+When you expand the frame, this id is compared with the id of the dictionary you give. If the dictionary is missing or has a different id, `Expand-Zstd` writes the error `ZstdDictionaryMismatch`. The message gives the id that the frame needs:
 
 ```powershell
 Expand-Zstd -InputObject $frame -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -72,7 +74,7 @@ $failed.Exception.Message
 Cannot expand the input: a frame in it needs dictionary 1027205458, and no dictionary was given.
 ```
 
-A frame compressed with raw content records no id, so nothing in it says a dictionary was used. Expanded without the content, its references point at nothing, and libzstd finds the data corrupt:
+A frame compressed with raw content records no id, so nothing in the frame shows that a dictionary was used. Without the raw content, the references in the frame point to data that is not there, and libzstd reports that the data is corrupt:
 
 ```powershell
 [byte[]] $raw = [System.Text.Encoding]::UTF8.GetBytes('{"id":0,"name":"user0","email":"user0@example.com","role":"reader","active":true,"quota":0}')
@@ -87,11 +89,11 @@ $failed.Exception.Message
 Cannot expand the input: it is not valid zstd data (Data corruption detected).
 ```
 
-Its descriptor byte, `24`, says no dictionary id follows.
+The descriptor byte of this frame is `24`. It means that no dictionary id follows.
 
 ## What each saves
 
-The same record, with no dictionary, with one other record as raw content, and with the trained dictionary:
+This table shows the size of one JSON file. It also shows the compressed size without a dictionary, with one similar JSON text as raw content, and with the trained dictionary:
 
 ```powershell
 [pscustomobject]@{
@@ -108,8 +110,8 @@ Record Plain RawContent Trained
     98    96         42      44
 ```
 
-Raw content made the smaller frame here, because the one record given was nearly the same as the one compressed, and its frame has no four-byte id. The trained dictionary is not tied to one record: all 300 records compressed to 12241 bytes with it, against 29675 without, as [How To Use A Dictionary](How-To-Use-A-Dictionary.md) shows.
+The frame made with raw content is the smallest here, for two reasons. The JSON text used as raw content is nearly the same as the file, and the frame has no four-byte id. The trained dictionary works for all the files. All 300 files compress to 12241 bytes with it, and to 29675 bytes without it, as [How To Use A Dictionary](How-To-Use-A-Dictionary.md) shows.
 
 ## Checked before use
 
-A dictionary in zstd's format is loaded before any input is read, and libzstd reads its tables both ways, compressing nothing with it and expanding an empty frame with it. A dictionary whose tables libzstd refuses stops the command there, with `ZstdDictionaryInvalid`, before anything is read or written. Raw content has no tables, so there is nothing to check. [How To Use A Dictionary](How-To-Use-A-Dictionary.md) shows both refusals and the rest of the dictionary tasks.
+The cmdlets check a dictionary in zstd's format before they read any input. libzstd loads the dictionary, compresses an empty input with it, and expands an empty frame with it. If libzstd cannot read the dictionary's tables, the cmdlet writes the error `ZstdDictionaryInvalid` and does nothing more. Raw content has no tables, so there is nothing to check. [How To Use A Dictionary](How-To-Use-A-Dictionary.md) shows this error and the error for a wrong dictionary.

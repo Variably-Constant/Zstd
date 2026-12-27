@@ -8,12 +8,16 @@ name: ci
 # either host fails that runner's job, and each host's Pester totals are
 # in its log. Each runner uploads the module folder it built and tested;
 # the Gallery package takes its win-arm64 folder from the windows-11-arm
-# job's run of the release commit.
+# job's run of the release's files.
+#
+# It runs on every branch but main, which only takes the release commit,
+# on pull requests, and on dispatch.
 
 on:
   push:
-    branches: [main]
+    branches-ignore: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   windows:
@@ -32,8 +36,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
         with:
-          toolchain: stable
-          components: clippy
+          # The release rust-toolchain.toml pins, with its components.
+          toolchain: 1.101.0
+          components: clippy, rustfmt
       - name: Hosts
         shell: pwsh
         run: |
@@ -49,8 +54,8 @@ jobs:
           if (-not (Test-Path $clang)) { throw "clang-cl.exe was not found in $llvm" }
           & $clang --version
           $llvm | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      - name: cargo-pwrs 1.0.0, the release the PoWerRuSt dependency names
-        run: cargo install cargo-pwrs --version 1.0.0 --locked
+      - name: cargo-pwrs 1.2.0, the release the PoWerRuSt dependency names
+        run: cargo install cargo-pwrs --version 1.2.0 --locked
       - name: The committed Cargo.lock resolves every dependency
         shell: pwsh
         run: |

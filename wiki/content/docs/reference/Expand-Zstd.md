@@ -5,7 +5,7 @@ weight: 2
 
 Expands Zstandard-compressed data from files, or bytes. Source: `src/lib.rs`, `ExpandZstd` and `Expansion`. `Get-Help Expand-Zstd -Online` opens this page.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping, except where its output is shown too.
+The examples were run in order, in an empty folder, in PowerShell 7.7.1 and in Windows PowerShell 5.1. The output shown is from PowerShell 7.7. Windows PowerShell 5.1 printed the same text with different column widths and line breaks, except where this page also shows its output.
 
 ## Syntax
 
@@ -27,17 +27,32 @@ Expand-Zstd [-InputObject <byte[]>] [-DictionaryPath <string>] [-MaxMemory <long
 Expand-Zstd -Dictionary <byte[]> [-InputObject <byte[]>] [-MaxMemory <long>] [-WhatIf] [-Confirm] [<CommonParameters>]
 ```
 
-The six lines are the parameter sets, in order: `Path` (the default), `PathDictionary`, `LiteralPath`, `LiteralPathDictionary`, `InputObject` and `InputObjectDictionary`, the same sets as [Compress-Zstd](Compress-Zstd.md) has.
+The six lines are the parameter sets, in this order: `Path` (the default), `PathDictionary`, `LiteralPath`, `LiteralPathDictionary`, `InputObject` and `InputObjectDictionary`. [Compress-Zstd](Compress-Zstd.md) has the same sets, and its page explains them.
 
 ## Description
 
-With `-Path` or `-LiteralPath`, each file named is expanded on its own. A file that fails gets its own error record and the rest go on. A file is expanded a mebibyte at a time into a temporary file. A frame whose window does not fit that way sends the file to be written in place instead: libzstd expands it through a map of the file into a temporary file as long as its frames' content sizes add up to, mapped too, which takes a frame of any window. That needs every frame to record its content size, Windows to map both files, and, with `-MaxMemory`, the maps' page tables to fit; otherwise the frame is refused. The temporary file is beside the destination and is renamed onto it only when every frame in the input has expanded and passed its checksum. A failed or stopped run leaves no partial file, and a file already at the destination survives. The destination is the file's name without its `.zst`, beside it, unless `-DestinationPath` names an existing folder to write into or one file, which only the first input of the command may take. A file whose name does not end in `.zst` needs `-DestinationPath`.
+With `-Path` or `-LiteralPath`, each file is expanded on its own. If a file cannot be expanded, the cmdlet writes an error record for it and continues with the remaining files.
 
-With `-InputObject`, the result is written as one `byte[]` when the pipeline ends. When every frame in the first record records its content size, as the frames `Compress-Zstd` writes from a file or from a single `byte[]` do, the host makes a `byte[]` as long as the sizes add up to, libzstd expands the record straight into it, and that array is the one written; libzstd keeps no window of its own that way, so a frame of any window expands. Other bytes, and the records after the first, are fed to libzstd as they arrive. The first record is fed that way too when libzstd cannot add up its frames' sizes, such as when it ends inside a frame, or when the host cannot make an array that long, and the verbose stream then says why. When no record arrives, nothing is written, output or error. A `$null` record gets a `ZstdNoInput` error record, and the records around it are expanded as if it had not been sent. The command writes the same error when PowerShell's binder chooses the `InputObject` set with no `-InputObject` given, as it does for `-Dictionary` alone.
+Without `-DestinationPath`, the output is written to the folder of the input. Its name is the input's name without `.zst`. If the input's name does not end in `.zst`, you must use `-DestinationPath`. When `-DestinationPath` is a folder that exists, each output is written into that folder. Any other `-DestinationPath` is the name of one output file, and only the first input of the command can be written to it.
 
-Every frame in the input is expanded, in order. Input that is empty, ends inside a frame, holds bytes after a frame that do not begin another, fails a frame's checksum, has a frame whose header records a content size other than what it holds, or is in a format from before zstd 1.0 is refused with `ZstdInvalidData`, and nothing is written. A frame whose header names a dictionary other than the one given, or names one when none was given, is refused with `ZstdDictionaryMismatch`, whose message names the id the frame needs and what was given.
+The output is written to a temporary file in the destination's folder first. That file is renamed to the destination's name when every frame in the input has been expanded and its checksum matches. A command that fails or is stopped leaves no partial output, and a file that already exists at the destination does not change.
 
-A frame expanded a mebibyte at a time is checked before libzstd sees it: without `-MaxMemory`, a window over 128 MiB, libzstd's own limit, does not fit; with it, a frame that takes more to expand than the budget does not. A file with such a frame is written in place when it can be, and is otherwise refused with `ZstdWindowTooLarge`, as are bytes fed to libzstd as they arrive.
+A file is expanded one mebibyte at a time. libzstd keeps the most recent part of the output in memory. That part is called the window, and the header at the start of each frame gives its size. Without `-MaxMemory`, the largest window is 128 MiB, which is libzstd's own limit. With `-MaxMemory`, it is the largest window that fits. If a window is too large, the cmdlet writes the file in place. It makes a temporary file of the final length, maps both files into memory, and libzstd then needs no extra memory for the window. This is possible when every frame records the size of its content, when Windows can map both files, and when the page tables of both files fit `-MaxMemory`. Otherwise the cmdlet writes the error `ZstdWindowTooLarge`. [Streaming And Memory](Streaming-And-Memory.md) explains this.
+
+With `-InputObject`, the cmdlet returns one `byte[]` when the pipeline ends. If every frame in the first `byte[]` records the size of its content, libzstd expands it straight into the `byte[]` that is returned. No memory is then needed for the window. The frames that `Compress-Zstd` makes from a file or from a single `byte[]` record that size. All other bytes are passed to libzstd as they arrive. The first `byte[]` is also passed on that way when libzstd cannot add up the sizes, for example because the data ends inside a frame, or when PowerShell cannot make an array of that length. A verbose message then gives the reason.
+
+If the pipeline sends no object, the cmdlet writes no output and no error. For a `$null` object, the cmdlet writes the error `ZstdNoInput` and expands the others. It also writes this error when you use `-Dictionary` without any input.
+
+The input can contain several frames, which are expanded in order into one output. The cmdlet writes the error `ZstdInvalidData` and no output in these cases:
+
+- The input is empty.
+- The input ends inside a frame.
+- The bytes after a frame do not begin another frame.
+- A checksum does not match.
+- A frame records a content size that is not the size of its content.
+- The data is in a format from before zstd 1.0.
+
+If a frame records the id of a dictionary, you must give that dictionary. Otherwise the cmdlet writes the error `ZstdDictionaryMismatch`. The message gives the id that the frame needs, and the dictionary that was given.
 
 ## Parameters
 
@@ -47,12 +62,12 @@ A frame expanded a mebibyte at a time is checked before libzstd sees it: without
 |---|---|
 | Type | `System.String[]` |
 | Parameter sets | `Path`, `PathDictionary`: mandatory, position 0 |
-| Pipeline input | no |
-| Wildcards | accepted, which `Get-Help` reports |
-| Validation | not null or empty |
-| Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value; `ZstdInputNotFound` for a value that names nothing or whose wildcards match nothing; `ZstdPathNotResolved` for a path the session cannot resolve; `ZstdInputIsDirectory` for a folder; `ZstdReadFailed` for a file that cannot be opened or read; `ZstdNoDestination` for a file not named `.zst`, without `-DestinationPath` |
+| Pipeline input | No |
+| Wildcards | Accepted. `Get-Help` shows this too. |
+| Validation | Not null or empty |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a null or empty value. `ZstdInputNotFound` when there is no such file, or when no file matches the wildcards. `ZstdPathNotResolved` when PowerShell cannot resolve the path. `ZstdInputIsDirectory` for a folder. `ZstdReadFailed` when a file cannot be opened or read. `ZstdNoDestination` when the name of a file does not end in `.zst` and you did not use `-DestinationPath`. |
 
-The files to expand. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location. A value that matches nothing is a `ZstdInputNotFound` record of its own.
+The files to expand. You can use wildcard characters to select several files. A relative path starts at the current PowerShell location. The cmdlet writes one `ZstdInputNotFound` error for each value that matches no file.
 
 ### -LiteralPath
 
@@ -61,11 +76,11 @@ The files to expand. Wildcard characters select every file they match, and a rel
 | Type | `System.String[]` |
 | Aliases | `PSPath`, `LP` |
 | Parameter sets | `LiteralPath`, `LiteralPathDictionary`: mandatory, named |
-| Pipeline input | by property name (`PSPath`, `LP`, `LiteralPath`) |
-| Validation | not null or empty |
-| Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value; `ZstdInputNotFound` for a file that is not there; `ZstdPathNotResolved` for a path the session cannot resolve to one path; `ZstdInputIsDirectory` for a folder; `ZstdReadFailed` for a file that cannot be opened or read; `ZstdNoDestination` for a file not named `.zst`, without `-DestinationPath` |
+| Pipeline input | By property name (`PSPath`, `LP`, `LiteralPath`) |
+| Validation | Not null or empty |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a null or empty value. `ZstdInputNotFound` when there is no such file. `ZstdPathNotResolved` when PowerShell cannot resolve the value to one path. `ZstdInputIsDirectory` for a folder. `ZstdReadFailed` when a file cannot be opened or read. `ZstdNoDestination` when the name of a file does not end in `.zst` and you did not use `-DestinationPath`. |
 
-The files to expand, each named exactly as written, wildcard characters included. A file piped from `Get-ChildItem` or `Get-Item` binds here by its `PSPath` property.
+The files to expand. Each name is used exactly as you write it, so characters such as `*` and `?` are not wildcards here. When you pipe files from `Get-ChildItem` or `Get-Item`, PowerShell passes their `PSPath` property to this parameter.
 
 ### -DestinationPath
 
@@ -73,11 +88,11 @@ The files to expand, each named exactly as written, wildcard characters included
 |---|---|
 | Type | `System.String` |
 | Parameter sets | `Path`, `LiteralPath`, `PathDictionary`, `LiteralPathDictionary`: optional, position 1 |
-| Pipeline input | no |
-| Default | none: each file is written beside itself under its name without `.zst` |
-| Refused with | `ZstdDestinationExists` for a file that exists, without `-Force`; `ZstdDestinationIsDirectory` where a folder stands in place of the file; `ZstdDestinationReused` for a second input to one file; `ZstdNoDestination` for a folder given for a file not named `.zst`; `ZstdPathNotResolved` for a path the session cannot resolve to one path; `ZstdWriteFailed` when the file cannot be written |
+| Pipeline input | No |
+| Default | None. Each output is written to the folder of its input, under the input's name without `.zst`. |
+| Errors | `ZstdDestinationExists` when the file exists and you did not use `-Force`. `ZstdDestinationIsDirectory` when a folder has the name of the output file. `ZstdDestinationReused` for a second input to one output file. `ZstdNoDestination` for a folder when the name of an input does not end in `.zst`. `ZstdPathNotResolved` when PowerShell cannot resolve the value to one path. `ZstdWriteFailed` when the file cannot be written. |
 
-Where to write. An existing folder receives each file under its name without `.zst`. Any other path names one file, which only the first input of the command may take; a later input is refused with `ZstdDestinationReused`. `$null` is taken as no `-DestinationPath`.
+Where to write the output. If this is a folder that exists, each output is written into it under the input's name without `.zst`. Any other path is the name of one output file, which only the first input of the command can use. For a later input, the cmdlet writes the error `ZstdDestinationReused`. The value `$null` has the same effect as no `-DestinationPath`.
 
 ### -InputObject
 
@@ -85,11 +100,11 @@ Where to write. An existing folder receives each file under its name without `.z
 |---|---|
 | Type | `System.Byte[]` |
 | Parameter sets | `InputObject`, `InputObjectDictionary`: optional, named |
-| Pipeline input | by value |
-| Validation | an empty `byte[]` is allowed |
-| Refused with | `InputObjectNotBound` from the binder for a record it cannot make a `byte[]`; `ZstdNoInput` for a `$null` record, and when the binder chooses this set with no `-InputObject` given; `ZstdInvalidData` for data that is not whole zstd frames; `AmbiguousParameterSet` from the binder beside `-DestinationPath`, `-Force` or `-PassThru` |
+| Pipeline input | By value |
+| Validation | An empty `byte[]` is allowed. |
+| Errors | `InputObjectNotBound` from PowerShell for an object that it cannot convert to a `byte[]`. `ZstdNoInput` for `$null`, and when you use this parameter set without `-InputObject`. `ZstdInvalidData` for data that is not complete zstd frames. `AmbiguousParameterSet` from PowerShell with `-DestinationPath`, `-Force` or `-PassThru`. |
 
-The zstd data to expand. PowerShell's binder converts each pipeline record to a `byte[]` first, as for [Compress-Zstd](Compress-Zstd.md#-inputobject), and a `byte[]` another command wrote binds as the array itself. Data with no bytes in it at all is refused with `ZstdInvalidData`, since it holds no frame, and a `$null` record gets `ZstdNoInput`.
+The zstd data to expand. PowerShell converts each object in the pipeline to a `byte[]`, as it does for [Compress-Zstd](Compress-Zstd.md#-inputobject). Input without any bytes contains no frame, so the cmdlet writes the error `ZstdInvalidData` for it. For `$null`, it writes the error `ZstdNoInput`.
 
 ### -DictionaryPath
 
@@ -97,11 +112,11 @@ The zstd data to expand. PowerShell's binder converts each pipeline record to a 
 |---|---|
 | Type | `System.String` |
 | Parameter sets | `Path`, `LiteralPath`, `InputObject`: optional, named |
-| Pipeline input | no |
-| Validation | not null or empty |
-| Refused with | `ParameterArgumentValidationError` from the binder for a null or empty value, and `AmbiguousParameterSet` beside `-Dictionary`; `ZstdInputNotFound` for a file that is not there; `ZstdPathNotResolved` for a path the session cannot resolve to one path; `ZstdInputIsDirectory` for a folder; `ZstdReadFailed` for a file that cannot be read; `ZstdDictionaryInvalid` for a dictionary in zstd's format whose tables libzstd refuses; `ZstdOutOfMemory` when its bytes cannot be held; `ZstdDictionaryMismatch` for a frame that names another dictionary |
+| Pipeline input | No |
+| Validation | Not null or empty |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a null or empty value. `AmbiguousParameterSet` from PowerShell with `-Dictionary`. `ZstdInputNotFound` when there is no such file. `ZstdPathNotResolved` when PowerShell cannot resolve the value to one path. `ZstdInputIsDirectory` for a folder. `ZstdReadFailed` when the file cannot be read. `ZstdDictionaryInvalid` when libzstd cannot read the tables of a dictionary in zstd's format. `ZstdOutOfMemory` when there is not enough memory for its bytes. `ZstdDictionaryMismatch` when a frame records the id of a different dictionary. |
 
-The dictionary the data was compressed with, as a file named exactly as written. It is loaded, and checked by libzstd when it is in zstd's format, before any input is read.
+The file of the dictionary that the data was compressed with. Its name is used exactly as you write it. The dictionary is loaded before any input is read, and libzstd checks it if it is in zstd's format.
 
 ### -Dictionary
 
@@ -109,23 +124,36 @@ The dictionary the data was compressed with, as a file named exactly as written.
 |---|---|
 | Type | `System.Byte[]` |
 | Parameter sets | `PathDictionary`, `LiteralPathDictionary`, `InputObjectDictionary`: mandatory, named |
-| Pipeline input | no |
-| Refused with | `AmbiguousParameterSet` from the binder beside `-DictionaryPath`; `ZstdDictionaryInvalid` for a dictionary in zstd's format whose tables libzstd refuses; `ZstdOutOfMemory` when its bytes cannot be held; `ZstdDictionaryMismatch` for a frame that names another dictionary |
+| Pipeline input | No |
+| Errors | `AmbiguousParameterSet` from PowerShell with `-DictionaryPath`. `ZstdDictionaryInvalid` when libzstd cannot read the tables of a dictionary in zstd's format. `ZstdOutOfMemory` when there is not enough memory for its bytes. `ZstdDictionaryMismatch` when a frame records the id of a different dictionary. |
 
-The dictionary the data was compressed with, as a `byte[]`, taken as `-DictionaryPath` takes a file's bytes.
+The dictionary that the data was compressed with, as a `byte[]`. The bytes are used in the same way as the bytes of a `-DictionaryPath` file.
 
 ### -MaxMemory
 
 | | |
 |---|---|
 | Type | `System.Int64` |
-| Parameter sets | all |
-| Pipeline input | no |
+| Parameter sets | All |
+| Pipeline input | No |
 | Validation | 1048576 to 9223372036854775807 |
-| Default | none: a frame expanded a mebibyte at a time may have a window of up to 128 MiB, libzstd's own limit |
-| Refused with | `ParameterArgumentValidationError` from the binder below 1048576; `ZstdWindowTooLarge` for a frame whose window does not fit; `ZstdBudgetTooSmall` for a dictionary, or a result on bytes, that does not fit |
+| Default | None. There is no limit on the memory. For a frame that is expanded one mebibyte at a time, the largest window is 128 MiB, libzstd's own limit. |
+| Errors | `ParameterArgumentValidationError` from PowerShell for a value under 1048576. `ZstdWindowTooLarge` when the window of a frame does not fit. `ZstdBudgetTooSmall` when the dictionary does not fit, or when the result of expanding bytes does not fit. |
 
-The most memory, in bytes, the command may commit. It counts what libzstd takes for a frame's window, from libzstd's own estimate of the frame's header; a dictionary, the command's copy and libzstd's, refused with `ZstdBudgetTooSmall` when it does not fit with libzstd's context before any frame; the command's own buffers and what the host takes while it runs; the page tables of a file's map, 4 KB for each 2 MiB of it; and, on bytes, the result. The result is held in memory once when the bytes are one record whose frames all record their content size, expanded straight into the `byte[]` written, which takes libzstd's context and no window; otherwise it is held twice, as it is built and as the `byte[]` written. A frame that does not fit is refused with `ZstdWindowTooLarge` before libzstd sees it, unless its file can be written in place, which takes a frame of any window: every frame records its content size, and the page tables of both files' maps fit with libzstd's context and the rest. On bytes, a result the frames' headers record that would not fit is refused with `ZstdBudgetTooSmall` before libzstd sees them, and a result that outgrows the budget stops the command with it.
+The most memory that the command may commit, in bytes. Committed memory is memory that Windows must keep in RAM or in the page file. The cmdlet counts:
+
+- The window of a frame, from libzstd's own estimate for the frame's header.
+- The dictionary, both the command's copy and libzstd's copy.
+- The command's own buffers, and the memory that PowerShell needs while the command runs.
+- The page tables of a mapped file, which need 4 KiB for each 2 MiB of the file.
+- For bytes, the result. It counts once when libzstd expands the data straight into the `byte[]` that is returned. No window is needed then. Otherwise two copies count: the one being built and the `byte[]` that is returned.
+
+The cmdlet checks the memory before libzstd expands anything:
+
+- If the dictionary does not fit, it writes the error `ZstdBudgetTooSmall`.
+- If the window of a frame in a file does not fit, it writes the file in place when that is possible, and otherwise writes the error `ZstdWindowTooLarge`.
+- If the window of a frame in bytes does not fit, it writes the error `ZstdWindowTooLarge`.
+- If a frame in bytes records a content size that does not fit, it writes the error `ZstdBudgetTooSmall`. If the size is not recorded, the command stops with the same error when the result becomes too large.
 
 ### -Force
 
@@ -133,9 +161,9 @@ The most memory, in bytes, the command may commit. It counts what libzstd takes 
 |---|---|
 | Type | `System.Management.Automation.SwitchParameter` |
 | Parameter sets | `Path`, `LiteralPath`, `PathDictionary`, `LiteralPathDictionary` |
-| Refused with | `AmbiguousParameterSet` from the binder beside `-InputObject` |
+| Errors | `AmbiguousParameterSet` from PowerShell with `-InputObject`. |
 
-Replaces a destination file that exists. Without it, an existing destination is refused with `ZstdDestinationExists`.
+Replaces the destination file if it exists. Without `-Force`, the cmdlet writes the error `ZstdDestinationExists` for a file that exists.
 
 ### -PassThru
 
@@ -143,25 +171,25 @@ Replaces a destination file that exists. Without it, an existing destination is 
 |---|---|
 | Type | `System.Management.Automation.SwitchParameter` |
 | Parameter sets | `Path`, `LiteralPath`, `PathDictionary`, `LiteralPathDictionary` |
-| Refused with | `AmbiguousParameterSet` from the binder beside `-InputObject` |
+| Errors | `AmbiguousParameterSet` from PowerShell with `-InputObject`. |
 
-Writes the `FileInfo` of each file written, as `Get-Item` gives it.
+Returns a `FileInfo` object for each file that was written, the same object that `Get-Item` returns.
 
 ### -WhatIf, -Confirm
 
-`-WhatIf` names each file and its destination and writes nothing; `-Confirm` asks before each file. Both act on files only: on bytes the cmdlet does not ask, and the result is written either way.
+`-WhatIf` lists each file with its destination and writes nothing. `-Confirm` prompts before each file. Both apply only to files. With bytes there is no prompt, and the result is always returned.
 
 ## Inputs
 
-- `System.Byte[]`, by value, to `-InputObject`.
-- Any object with a `PSPath` property, such as the `System.IO.FileInfo` that `Get-ChildItem` writes, by property name to `-LiteralPath`.
+- `System.Byte[]`, which PowerShell passes to `-InputObject`.
+- Any object with a `PSPath` property, such as the `System.IO.FileInfo` objects that `Get-ChildItem` returns. PowerShell passes the property to `-LiteralPath`.
 
 ## Outputs
 
-- `System.IO.FileInfo`, one for each file written, with `-PassThru` on files.
-- `System.Byte[]`, one for the whole pipeline, on bytes.
+- `System.IO.FileInfo`, one for each file that was written, when you use `-PassThru`.
+- `System.Byte[]`, one for the whole pipeline, when you expand bytes.
 
-Some files to expand, and a few bytes compressed:
+These commands make some compressed files, and a few compressed bytes, for the examples:
 
 ```powershell
 $random = [System.Random]::new(3)
@@ -178,7 +206,7 @@ Remove-Item .\app.log
 $packed = Compress-Zstd -InputObject ([System.Text.Encoding]::UTF8.GetBytes('hello'))
 ```
 
-The `FileInfo` is the one `Get-Item` gives, with the provider's properties such as `PSPath`:
+The `FileInfo` object has PowerShell's own properties, such as `PSPath`, so you can pipe it to other commands:
 
 ```powershell
 $written = Expand-Zstd -Path .\archive\api.log.zst -DestinationPath .\members.log -PassThru
@@ -225,7 +253,7 @@ BaseName            ScriptProperty System.Object BaseName {get=if ($this.Extensi
 VersionInfo         ScriptProperty System.Object VersionInfo {get=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($this.FullName);}
 ```
 
-In Windows PowerShell 5.1:
+This is the output in Windows PowerShell 5.1:
 
 ```text
 System.IO.FileInfo
@@ -262,7 +290,7 @@ BaseName          ScriptProperty System.Object BaseName {get=if ($this.Extension
 VersionInfo       ScriptProperty System.Object VersionInfo {get=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($this.FullName);}
 ```
 
-On bytes the output is a plain `byte[]`:
+When you expand bytes, the output is a plain `byte[]`:
 
 ```powershell
 $bytes = Expand-Zstd -InputObject $packed
@@ -287,7 +315,7 @@ Rank           Property   int Rank {get;}
 SyncRoot       Property   System.Object SyncRoot {get;}
 ```
 
-In Windows PowerShell 5.1:
+This is the output in Windows PowerShell 5.1:
 
 ```text
 System.Byte[]
@@ -308,9 +336,9 @@ SyncRoot       Property      System.Object SyncRoot {get;}
 
 ## Examples
 
-The examples from the cmdlet's help, on the files made above.
+These are the examples from the cmdlet's help, and three more. They use the files made above.
 
-Expand one file beside itself. Without `-PassThru` nothing is written to the pipeline:
+Expand one file. The output is written to the same folder. Without `-PassThru`, the cmdlet returns nothing:
 
 ```powershell
 Expand-Zstd -Path .\app.log.zst
@@ -323,7 +351,7 @@ Name    Length
 app.log 173504
 ```
 
-Expand every file a wildcard matches into a folder, and list what was written:
+Expand every file that matches a wildcard into a folder, and list the files that were written:
 
 ```powershell
 New-Item -ItemType Directory -Path .\restored | Out-Null
@@ -362,7 +390,7 @@ Expand bytes:
 hello
 ```
 
-See what would be written, and the sizes of what was:
+Preview a command with `-WhatIf`, which writes nothing:
 
 ```powershell
 Expand-Zstd -Path .\archive\web.log.zst -DestinationPath .\whatif.log -WhatIf
@@ -374,6 +402,8 @@ What if: Performing the operation "Expand File" on target "Item: C:\Temp\zstd-do
 False
 ```
 
+Show the sizes with `-Verbose`:
+
 ```powershell
 Expand-Zstd -Path .\archive\web.log.zst -DestinationPath .\web.log -Verbose
 ```
@@ -383,7 +413,7 @@ VERBOSE: Performing the operation "Expand File" on target "Item: C:\Temp\zstd-do
 VERBOSE: Expanded 'C:\Temp\zstd-docs\archive\web.log.zst' (36794 bytes) to 'C:\Temp\zstd-docs\web.log' (173278 bytes).
 ```
 
-Expand bytes within a memory budget. The frame records its content size, so libzstd expands it straight into the `byte[]` written, and the budget counts that result once, with libzstd's context and the command's own share. A budget too small for them is refused before libzstd sees the frame, and one that holds them is not:
+Expand bytes with a memory limit. This frame records the size of its content, so libzstd expands it straight into the `byte[]` that is returned, and the result counts once. The limit of the first command is too small, and the limit of the second is large enough:
 
 ```powershell
 $log = [System.IO.File]::ReadAllBytes("$PWD\app.log")
@@ -399,12 +429,12 @@ try {
 
 ```text
 ZstdBudgetTooSmall,Pwrs.Modules.Zstd.ExpandZstdCommand
-Cannot expand the input within -MaxMemory of 4194304 bytes: it needs about 4594848 bytes, 173504 of them for its result, as its frames record, which is held in memory once, as the byte[] it is expanded into.
+Cannot expand the input within -MaxMemory of 4194304 bytes: it needs about 4594848 bytes, 173504 of them for its result.
 173504
 ```
 
-A frame that records no content size, such as one `Compress-Zstd` wrote from several records, is fed to libzstd a mebibyte at a time instead, and the budget counts its window, and its result twice.
+A frame made from several objects does not record the size of its content. Such a frame is expanded one mebibyte at a time, and its window and two copies of the result count.
 
 ## Errors
 
-`ZstdInputNotFound`, `ZstdInputIsDirectory`, `ZstdReadFailed`, `ZstdPathNotResolved`, `ZstdDestinationExists`, `ZstdDestinationIsDirectory`, `ZstdDestinationReused`, `ZstdNoDestination`, `ZstdWriteFailed`, `ZstdInvalidData`, `ZstdDictionaryMismatch`, `ZstdDictionaryInvalid`, `ZstdWindowTooLarge`, `ZstdBudgetTooSmall`, `ZstdInputNotBytes` and `ZstdOutOfMemory`, each described in the [Error Reference](Error-Reference.md). [How To Expand Files](How-To-Expand-Files.md) shows the ones data that is not whole gets.
+The cmdlet can write these errors: `ZstdInputNotFound`, `ZstdInputIsDirectory`, `ZstdReadFailed`, `ZstdPathNotResolved`, `ZstdDestinationExists`, `ZstdDestinationIsDirectory`, `ZstdDestinationReused`, `ZstdNoDestination`, `ZstdWriteFailed`, `ZstdInvalidData`, `ZstdDictionaryMismatch`, `ZstdDictionaryInvalid`, `ZstdWindowTooLarge`, `ZstdBudgetTooSmall`, `ZstdNoInput`, `ZstdInputNotBytes` and `ZstdOutOfMemory`. The [Error Reference](Error-Reference.md) describes each of them. [How To Expand Files](How-To-Expand-Files.md) shows the errors for damaged, incomplete and empty data.

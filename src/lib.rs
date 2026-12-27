@@ -2,19 +2,20 @@
 //! and PowerShell 7, with libzstd compiled into the module through the
 //! zstd crate.
 //!
-//! `Compress-Zstd` and `Expand-Zstd` work on the files `-Path` or
-//! `-LiteralPath` names, or that are piped to them, each written beside
-//! itself, into a folder, or to the file `-DestinationPath` names. A file
-//! is compressed from a map of it, or read 1 MiB at a time when Windows
-//! will not map it or its map does not fit `-MaxMemory`, and expanded
-//! 1 MiB at a time, or in place when a frame's window needs it. On the
-//! bytes given to `-InputObject`, from the pipeline or by name, the result
-//! is written as one `byte[]` when the pipeline ends: `Compress-Zstd`
-//! compresses a single `byte[]` in one piece and feeds a longer pipeline
-//! to libzstd as its records arrive, and `Expand-Zstd` expands a first
-//! record whose frames record their content size straight into the
-//! `byte[]` it writes and feeds the other records as they arrive.
-//! `-MaxMemory` bounds what either may commit.
+//! `Compress-Zstd` and `Expand-Zstd` work on the files in `-Path` and
+//! `-LiteralPath`, and on files piped to them. The output of a file is
+//! written to its own folder, to another folder, or to the file in
+//! `-DestinationPath`. A file is compressed from a memory map of it. It is
+//! read 1 MiB at a time when Windows cannot map it, or when its map does
+//! not fit `-MaxMemory`. A file is expanded 1 MiB at a time, or in place
+//! when a frame's window is too large for that.
+//! For the bytes in `-InputObject`, the result is one `byte[]`, written
+//! when the pipeline ends. `Compress-Zstd` compresses a single `byte[]` in
+//! one piece, and passes the records of a longer pipeline to libzstd as
+//! they arrive. `Expand-Zstd` expands a first record whose frames record
+//! their content size straight into the `byte[]` it writes, and passes the
+//! other records to libzstd as they arrive.
+//! `-MaxMemory` limits the memory that both of them may commit.
 //! `New-ZstdDictionary` trains a dictionary from sample files with
 //! libzstd's trainer.
 
@@ -32,10 +33,10 @@ use zstd::zstd_safe::{self, zstd_sys, DParameter, InBuffer, OutBuffer};
 /// stop flag is checked once per step.
 const CHUNK: usize = 1 << 20;
 
-/// What `-Level` and `-Threads` ask libzstd for.
+/// The compression settings from `-Level` and `-Threads`.
 #[derive(Clone, Copy, Debug)]
 struct Settings {
-    /// The compression level; the binder holds `-Level` to 1..=22.
+    /// The compression level. PowerShell accepts only 1..=22 for `-Level`.
     level: i32,
     /// Worker threads; 0 compresses on the calling thread.
     threads: u32,
@@ -48,7 +49,7 @@ impl Settings {
         let threads = match threads {
             None => 0,
             Some(n) => u32::try_from(n).map_err(|e| {
-                PsError::new(ErrorCategory::InvalidArgument, "ZstdThreadsInvalid", format!("-Threads {n} is not a thread count: {e}"))
+                record(ErrorCategory::InvalidArgument, "ZstdThreadsInvalid", format!("-Threads {n} is not a thread count: {e}"))
             })?,
         };
         Ok(Settings { level: level.unwrap_or(zstd::DEFAULT_COMPRESSION_LEVEL), threads })
@@ -71,8 +72,7 @@ const JOB_LOG_MAX: u32 = 30;
 const BLOCK_MAX: u64 = 1 << 17;
 
 /// The input size up to which libzstd compresses on the calling thread
-/// whatever the number of worker threads asked for, its
-/// ZSTDMT_JOBSIZE_MIN.
+/// for any number of worker threads, its ZSTDMT_JOBSIZE_MIN.
 const ONE_THREAD_UP_TO: u64 = 512 << 10;
 
 /// The command's own share of any one operation, which every estimate
@@ -123,9 +123,9 @@ fn libzstd_size(code: usize) -> io::Result<u64> {
 }
 
 /// The compression parameters libzstd chooses for `level` and an input
-/// of `size` bytes, or of a size not known in advance. libzstd takes a
-/// size of 0 as one not known, so an empty input is asked for as an
-/// input of one byte, whose parameters are the smallest.
+/// of `size` bytes, or of a size not known in advance. In libzstd a size
+/// of 0 means a size not known, so an empty input is passed as an input
+/// of one byte, whose parameters are the smallest.
 fn compression_parameters(level: i32, size: Option<u64>) -> zstd_sys::ZSTD_compressionParameters {
     let size = match size {
         Some(0) => 1,
@@ -179,8 +179,8 @@ fn calling_thread_estimate(level: i32, size: Option<u64>, stable: bool) -> io::R
 /// - with long-distance matching, one table of its hashes;
 /// - for each worker, `WORKER_SHARE`.
 ///
-/// An input of `ONE_THREAD_UP_TO` bytes or less is compressed on the
-/// calling thread, as libzstd does whatever the workers asked for.
+/// An input of `ONE_THREAD_UP_TO` bytes or less is counted on the calling
+/// thread, since libzstd compresses it there for any number of workers.
 fn workers_estimate(level: i32, size: Option<u64>, workers: u32, stable: bool) -> io::Result<u64> {
     if size.is_some_and(|size| size <= ONE_THREAD_UP_TO) {
         return calling_thread_estimate(level, size, stable);
@@ -222,7 +222,7 @@ fn workers_estimate(level: i32, size: Option<u64>, workers: u32, stable: bool) -
     Ok(workers.min(jobs) * (context + sequences) + round + table.min(jobs) * bound + hashes + workers * WORKER_SHARE)
 }
 
-/// What the first bytes of a frame say about expanding it in a stream.
+/// What the first bytes of a frame show about expanding it in a stream.
 #[derive(Debug, PartialEq, Eq)]
 enum FrameStart {
     /// The header is this many bytes long in all, and fewer have arrived.
@@ -232,7 +232,8 @@ enum FrameStart {
     /// `u64::MAX` when its window is beyond anything libzstd expands; it
     /// expands to `content` bytes when its header records that.
     Header { window: u64, memory: u64, content: Option<u64> },
-    /// Bytes libzstd reads no frame header from; given them, it says why.
+    /// Bytes that do not begin with a frame header. libzstd reports the
+    /// reason when it is given them.
     Unreadable,
 }
 
@@ -260,15 +261,15 @@ fn frame_start(bytes: &[u8]) -> FrameStart {
     FrameStart::Header { window: header.windowSize, memory, content }
 }
 
-/// A dictionary to compress or expand with, as its file or bytes held
-/// it. libzstd takes eight or more bytes that begin with zstd's
-/// dictionary magic number as a dictionary in zstd's format, and any
+/// A dictionary to compress or expand with, with the bytes of its file or
+/// `byte[]` unchanged. libzstd takes eight or more bytes that begin with
+/// zstd's dictionary magic number as a dictionary in zstd's format, and any
 /// other bytes as raw content.
 #[derive(Debug)]
 struct Dictionary {
     bytes: Vec<u8>,
-    /// The id a dictionary in zstd's format carries, the four bytes after
-    /// its magic number; raw content has none.
+    /// The id of a dictionary in zstd's format, the four bytes after its
+    /// magic number. Raw content has none.
     id: Option<u32>,
 }
 
@@ -300,8 +301,9 @@ impl Dictionary {
         let Some(dictionary) = dictionary else {
             return 0;
         };
-        // SAFETY: computes from its arguments alone, and returns a size,
-        // never an error code.
+        // SAFETY: computes from its arguments alone. Its one error code is
+        // for a length near usize::MAX, and no Vec is longer than
+        // isize::MAX.
         let libzstd = unsafe { zstd_sys::ZSTD_estimateCDictSize(dictionary.bytes.len(), level) };
         (dictionary.bytes.len() as u64).saturating_add(libzstd as u64)
     }
@@ -313,17 +315,18 @@ impl Dictionary {
         let Some(dictionary) = dictionary else {
             return 0;
         };
-        // SAFETY: computes from its arguments alone, and returns a size,
-        // never an error code.
+        // SAFETY: computes from its arguments alone. Its one error code is
+        // for a length near usize::MAX, and no Vec is longer than
+        // isize::MAX.
         let libzstd = unsafe { zstd_sys::ZSTD_estimateDDictSize(dictionary.bytes.len(), zstd_sys::ZSTD_dictLoadMethod_e::ZSTD_dlm_byCopy) };
         (dictionary.bytes.len() as u64).saturating_add(libzstd as u64)
     }
 
-    /// The dictionary `bytes` hold, once libzstd has taken one in zstd's
-    /// format both to compress nothing and to expand an empty frame, which
-    /// makes it read the dictionary's tables each way; raw content needs no
-    /// check. `Err` carries libzstd's reason for refusing it, or is an
-    /// `OutOfMemory` error when a context cannot be allocated.
+    /// The dictionary in `bytes`. libzstd first compresses nothing and
+    /// expands an empty frame with a dictionary in zstd's format, which
+    /// makes it read the dictionary's tables each way. Raw content needs no
+    /// check. `Err` contains libzstd's reason for refusing the dictionary,
+    /// or is an `OutOfMemory` error when a context cannot be allocated.
     fn checked(bytes: Vec<u8>) -> io::Result<Dictionary> {
         let dictionary = Dictionary::new(bytes);
         if dictionary.id.is_none() {
@@ -346,15 +349,15 @@ impl Dictionary {
 /// raw block of no bytes.
 const EMPTY_FRAME: [u8; 9] = [0x28, 0xB5, 0x2F, 0xFD, 0x20, 0x00, 0x01, 0x00, 0x00];
 
-/// The dictionary an expansion was given, as a frame whose header names
-/// another is told.
+/// The dictionary an expansion was given, for the message about a frame
+/// whose header names another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Given {
     /// No dictionary.
     Nothing,
-    /// Raw content, which carries no id.
+    /// Raw content, which has no id.
     RawContent,
-    /// A dictionary in zstd's format, which carries this id.
+    /// A dictionary in zstd's format, with this id.
     WithId(u32),
 }
 
@@ -368,8 +371,8 @@ impl Given {
     }
 }
 
-/// Why a stream stopped short. The variant decides the error record's
-/// id and category.
+/// Why a stream stopped early. The error record's id and category depend
+/// on the variant.
 #[derive(Debug)]
 enum Failure {
     /// Reading the input failed.
@@ -504,13 +507,13 @@ struct OverBudget(Limit);
 
 impl std::fmt::Display for OverBudget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the result would outgrow the {} bytes -MaxMemory of {} bytes leaves it", self.0.most, self.0.budget)
+        write!(f, "the result would be larger than {} bytes, the largest that fits -MaxMemory of {} bytes", self.0.most, self.0.budget)
     }
 }
 
 impl std::error::Error for OverBudget {}
 
-/// Where a stream's output goes, as -MaxMemory sees it.
+/// Where a stream's output goes, as -MaxMemory counts it.
 trait Output: Write {
     /// The bytes held so far, for output held in memory, which the budget
     /// counts; `None` for output written to a file.
@@ -625,12 +628,12 @@ fn encoder_failure(e: io::Error) -> Failure {
 
 /// Compresses what `input` yields into one zstd frame on `output`.
 ///
-/// The frame carries a content checksum. When `size` is given its
+/// The frame contains a content checksum. When `size` is given its
 /// header records the content size, and `input` must yield exactly
 /// that many bytes; fewer is a read failure. With a dictionary in zstd's
-/// format, the header records its id. `stopping` is asked before each
-/// chunk, and `Ok(false)` means it answered yes and the frame was left
-/// unfinished.
+/// format, the header records its id. `stopping` is called before each
+/// chunk. When it returns true, the frame is left unfinished and the
+/// result is `Ok(false)`.
 fn compress<R: Read, W: Write>(
     input: &mut R,
     output: W,
@@ -663,7 +666,7 @@ fn compress<R: Read, W: Write>(
     if let Some(expected) = size.filter(|&expected| taken < expected) {
         return Err(Failure::Read(io::Error::new(
             io::ErrorKind::UnexpectedEof,
-            format!("the input ended after {taken} of the {expected} bytes it held when it was opened"),
+            format!("the input ended after {taken} of the {expected} bytes it had when it was opened"),
         )));
     }
     encoder.finish().map_err(encoder_failure)?;
@@ -678,9 +681,8 @@ fn compress<R: Read, W: Write>(
 /// whose checksum does not match, and a frame whose header names a
 /// dictionary other than the one given, and input that ends inside a
 /// frame is refused once it ends; what was decoded before the fault is
-/// already in `output` then.
-/// `stopping` is asked before each chunk, and `Ok(false)` means it
-/// answered yes.
+/// already in `output` then. `stopping` is called before each chunk. When
+/// it returns true, the result is `Ok(false)`.
 fn expand<R: Read, W: Output>(input: &mut R, output: W, dictionary: Option<&Dictionary>, budget: Option<i64>, stopping: &dyn Fn() -> bool) -> Result<bool, Failure> {
     let mut expansion = Expansion::new(output, dictionary, budget)?;
     let mut chunk = vec![0u8; CHUNK];
@@ -705,14 +707,13 @@ fn expand<R: Read, W: Output>(input: &mut R, output: W, dictionary: Option<&Dict
 /// Compresses `input`, which stays where it is for the whole frame (a
 /// file mapped into memory, or a pinned `byte[]`), into one zstd frame
 /// on `output`, with its content size and a checksum, as `compress` does.
-/// On the calling thread libzstd reads the input where it lies, as a
-/// stable buffer, and keeps no input buffer of its own; with worker
-/// threads it copies each job's input into buffers of its own. The input
-/// is offered a chunk more at a
-/// time, with `stopping` asked before each, and `Ok(false)` means it
-/// answered yes; the last chunk ends the frame, offered with the rest of
-/// the input still where libzstd left it, since libzstd holds back input
-/// short of a block until it is told to end.
+/// On the calling thread libzstd reads the input in place, as a stable
+/// buffer, and keeps no input buffer of its own. With worker threads it
+/// copies each job's input into buffers of its own.
+/// Each call gives libzstd one more chunk of the input. `stopping` is
+/// called before each chunk; when it returns true, the result is
+/// `Ok(false)`. libzstd keeps input shorter than a block until a call ends
+/// the frame, so the call with the last chunk is the one that ends it.
 fn compress_stable<W: Write>(input: &[u8], mut output: W, settings: Settings, dictionary: Option<&Dictionary>, stopping: &dyn Fn() -> bool) -> Result<bool, Failure> {
     use zstd_sys::ZSTD_EndDirective::{ZSTD_e_continue, ZSTD_e_end};
     use zstd_sys::ZSTD_cParameter::{ZSTD_c_checksumFlag, ZSTD_c_compressionLevel, ZSTD_c_experimentalParam9 as ZSTD_c_stableInBuffer, ZSTD_c_nbWorkers};
@@ -826,12 +827,14 @@ impl Drop for StableContext {
 /// `byte[]`, into `output`, whose length is exactly what the frames'
 /// content sizes add up to. libzstd writes into `output` in place, as a
 /// stable buffer, and keeps no window of its own, so a frame of any window
-/// fits. Each frame is given as many bytes of `output` as its header
-/// records: one that holds more is refused as libzstd's destination buffer
-/// too small, and one that holds fewer as a size mismatch, `misrecorded`
-/// telling the two apart when libzstd refuses the frame for its size. It
-/// refuses what `expand` refuses besides. `stopping` is asked before each
-/// chunk of input, and `Ok(false)` means it answered yes.
+/// fits.
+/// Each frame is given as many bytes of `output` as its header records. A
+/// frame that holds more is refused as libzstd's destination buffer too
+/// small, and one that holds fewer as a size mismatch. `misrecorded` finds
+/// which of the two it is when libzstd refuses the frame for its size.
+/// Everything else that `expand` refuses is refused here too. `stopping`
+/// is called before each chunk of input; when it returns true, the result
+/// is `Ok(false)`.
 fn expand_mapped(input: &[u8], output: &mut [u8], dictionary: Option<&Dictionary>, stopping: &dyn Fn() -> bool) -> Result<bool, Failure> {
     use zstd::stream::raw::Operation;
     let given = Given::of(dictionary);
@@ -873,14 +876,6 @@ fn expand_mapped(input: &[u8], output: &mut [u8], dictionary: Option<&Dictionary
                     break 'input;
                 }
             }
-            if at_frame_end {
-                // libzstd does not check the size at a frame that ends with
-                // an empty block.
-                let held = out.pos() as u64;
-                if let Some(recorded) = recorded.filter(|&recorded| recorded != held) {
-                    return Err(size_mismatch(recorded, held));
-                }
-            }
             if piece.pos() == read && out.pos() == written && !at_frame_end {
                 return Err(Failure::Codec(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -893,8 +888,8 @@ fn expand_mapped(input: &[u8], output: &mut [u8], dictionary: Option<&Dictionary
     let written = frame_output + out.pos();
     if let Some(e) = refused {
         let failure = refusal(e, &input[frame_start..], given);
-        if matches!(failure, Failure::Codec(_)) && let Some(told) = misrecorded(&input[frame_start..], &mut output[frame_output..], dictionary)? {
-            return Err(told);
+        if matches!(failure, Failure::Codec(_)) && let Some(precise) = misrecorded(&input[frame_start..], &mut output[frame_output..], dictionary)? {
+            return Err(precise);
         }
         return Err(failure);
     }
@@ -930,15 +925,15 @@ fn recorded_size(frame: &[u8]) -> Result<Option<u64>, Failure> {
 /// The failure for a frame whose header records a content size of
 /// `recorded` bytes and which holds `held`.
 fn size_mismatch(recorded: u64, held: u64) -> Failure {
-    Failure::Codec(io::Error::new(io::ErrorKind::InvalidData, format!("a frame records a content size of {recorded} bytes and holds {held}")))
+    Failure::Codec(io::Error::new(io::ErrorKind::InvalidData, format!("a frame records a content size of {recorded} bytes and contains {held}")))
 }
 
 /// A copy of the header at the start of `frame` that records no content
 /// size, with the length of the header it stands for; `None` when the
 /// header records none or is cut short. A single-segment frame's window
-/// is its content size, so its copy asks for a window of the smallest
-/// power of two that holds the `recorded` size, 128 KiB at least, which
-/// holds libzstd's largest block, and 2 GiB at most, the largest libzstd
+/// is its content size, so its copy gives a window of the smallest power
+/// of two that holds the `recorded` size, 128 KiB at least, which holds
+/// libzstd's largest block, and 2 GiB at most, the largest libzstd
 /// expands.
 fn unrecorded_header(frame: &[u8], recorded: u64) -> Option<(Vec<u8>, usize)> {
     let descriptor = *frame.get(4)?;
@@ -1019,10 +1014,10 @@ fn map_input(file: &File, size: u64) -> io::Result<memmap2::Mmap> {
     unsafe { memmap2::MmapOptions::new().len(len).map(file) }
 }
 
-/// Compresses bytes handed over in pieces, as `-InputObject` records
-/// arrive, into one frame held in memory, which grows no further than
-/// `limit` lets it. The frame starts before its length is known, so it
-/// carries a content checksum and no content size.
+/// Compresses bytes that arrive in pieces, as `-InputObject` records do,
+/// into one frame held in memory, which grows no larger than `limit`
+/// allows. The frame starts before its length is known, so it contains a
+/// content checksum and no content size.
 struct Compression {
     encoder: zstd::stream::write::Encoder<'static, BufferSink>,
     /// The bytes fed so far.
@@ -1041,8 +1036,8 @@ impl Compression {
         Ok(Compression { encoder, taken: 0, settings })
     }
 
-    /// Feeds `data` to libzstd a chunk at a time, asking `stopping`
-    /// before each chunk; `Ok(false)` means it answered yes.
+    /// Feeds `data` to libzstd a chunk at a time. `stopping` is called
+    /// before each chunk; when it returns true, the result is `Ok(false)`.
     fn feed(&mut self, data: &[u8], stopping: &dyn Fn() -> bool) -> Result<bool, Failure> {
         for piece in data.chunks(CHUNK) {
             if stopping() {
@@ -1076,16 +1071,16 @@ fn refusal(e: io::Error, header: &[u8], given: Given) -> Failure {
     Failure::Codec(e)
 }
 
-/// Expands zstd data handed over in pieces, a file's chunks or
+/// Expands zstd data that arrives in pieces, a file's chunks or
 /// `-InputObject` records, onto `sink`: every frame, in order. Each
 /// frame's header is read before libzstd is given the frame, and a frame
 /// whose window does not fit is refused: one that takes more memory to
 /// expand than the budget, or, with no budget, one whose window is larger
 /// than libzstd's default limit. When `sink` holds the result in memory,
-/// the result counts against the budget too, held twice: a frame whose
-/// header records a content size the result cannot take is refused
-/// before libzstd sees it, and a result that outgrows what is left stops
-/// the expansion. libzstd refuses a frame whose data is corrupt or whose
+/// the result counts twice against the budget: a frame whose header
+/// records a content size that does not fit is refused before libzstd is
+/// given it, and a result that becomes larger than what is left stops the
+/// expansion. libzstd refuses a frame whose data is corrupt or whose
 /// checksum does not match as the pieces arrive, and a frame that expands
 /// to other than the content size its header records is refused when it
 /// ends; `finish` refuses data that stops inside a frame. A frame whose
@@ -1099,14 +1094,15 @@ struct Expansion<W: Output> {
     /// Whether the last step ended a frame and flushed all of its output,
     /// so the data so far is whole frames.
     at_frame_end: bool,
-    /// Whether the header of the frame being expanded has been read and
-    /// checked, and handed to libzstd.
+    /// Whether the header of the frame being expanded has been read,
+    /// checked and passed to libzstd.
     checked: bool,
     /// The header of the frame being expanded: its first `header_len`
     /// bytes, gathered until libzstd can read it whole.
     header: [u8; FRAME_HEADER_MAX],
     header_len: usize,
-    /// The dictionary given, as a frame that names another is told.
+    /// The dictionary given, for the message about a frame that names
+    /// another.
     given: Given,
     /// -MaxMemory, the most the expansion may take.
     budget: Option<i64>,
@@ -1118,10 +1114,6 @@ struct Expansion<W: Output> {
     working: u64,
     /// The bytes fed so far.
     taken: u64,
-    /// The content size the header of the frame being expanded records,
-    /// and the bytes it has expanded to so far.
-    recorded: Option<u64>,
-    held: u64,
 }
 
 impl<W: Output> Expansion<W> {
@@ -1133,7 +1125,8 @@ impl<W: Output> Expansion<W> {
         let mut decoder = zstd::stream::raw::Decoder::with_dictionary(Dictionary::bytes_of(dictionary)).map_err(Failure::Codec)?;
         if budget.is_some() {
             // The budget is checked against each frame's header before
-            // libzstd sees it, in place of libzstd's own window limit.
+            // libzstd is given the frame, in place of libzstd's own window
+            // limit.
             decoder.set_parameter(DParameter::WindowLogMax(WINDOW_LOG_MAX)).map_err(Failure::Codec)?;
         }
         let mut step = Vec::new();
@@ -1152,13 +1145,11 @@ impl<W: Output> Expansion<W> {
             dictionary: share,
             working: 0,
             taken: 0,
-            recorded: None,
-            held: 0,
         })
     }
 
-    /// An expansion that goes on after `taken` bytes of whole frames,
-    /// whose result `sink` holds already.
+    /// An expansion that continues after `taken` bytes of whole frames,
+    /// whose result is already in `sink`.
     fn after_frames(sink: W, taken: u64, dictionary: Option<&Dictionary>, budget: Option<i64>) -> Result<Expansion<W>, Failure> {
         let mut expansion = Expansion::new(sink, dictionary, budget)?;
         expansion.at_frame_end = true;
@@ -1166,10 +1157,10 @@ impl<W: Output> Expansion<W> {
         Ok(expansion)
     }
 
-    /// Feeds `data` to libzstd a chunk at a time, asking `stopping`
-    /// before each chunk; `Ok(false)` means it answered yes. Each frame's
-    /// header is gathered and checked first, and then the frame is fed up
-    /// to its end.
+    /// Feeds `data` to libzstd a chunk at a time. `stopping` is called
+    /// before each chunk; when it returns true, the result is `Ok(false)`.
+    /// Each frame's header is gathered and checked first, and then the
+    /// frame is fed up to its end.
     fn feed(&mut self, data: &[u8], stopping: &dyn Fn() -> bool) -> Result<bool, Failure> {
         use zstd::stream::raw::Operation;
         for piece in data.chunks(CHUNK) {
@@ -1185,14 +1176,12 @@ impl<W: Output> Expansion<W> {
                     self.at_frame_end = false;
                     self.checked = false;
                     self.header_len = 0;
-                    self.recorded = None;
-                    self.held = 0;
                 }
                 if !self.checked {
                     let taken = self.read_header(rest)?;
                     rest = &rest[taken..];
                     if !self.checked {
-                        // The header goes on in the next piece.
+                        // The rest of the header is in the next piece.
                         break;
                     }
                     let header = self.header;
@@ -1210,7 +1199,7 @@ impl<W: Output> Expansion<W> {
     /// Moves the bytes the frame header needs from the front of `bytes`
     /// into `header`, and once it is whole, checks the frame. Returns how
     /// many bytes it took. Bytes that begin no frame are passed on
-    /// unchecked, for libzstd to say what they are.
+    /// unchecked, and libzstd reports what is wrong with them.
     fn read_header(&mut self, bytes: &[u8]) -> Result<usize, Failure> {
         let mut taken = 0;
         loop {
@@ -1237,13 +1226,12 @@ impl<W: Output> Expansion<W> {
         }
     }
 
-    /// Checks a frame before libzstd sees it: its window of `window`
+    /// Checks a frame before libzstd is given it: its window of `window`
     /// bytes, which libzstd estimates takes `memory` bytes to expand, and,
     /// for a result held in memory within a budget, the `content` bytes it
-    /// expands to when its header records that, which room is then made
-    /// for.
+    /// expands to when its header records that. Memory for those bytes is
+    /// then reserved.
     fn check_frame(&mut self, window: u64, memory: u64, content: Option<u64>) -> Result<(), Failure> {
-        self.recorded = content;
         let dictionary = self.dictionary;
         let needed = memory.saturating_add(OWN_SHARE).saturating_add(dictionary);
         let held = self.sink.held();
@@ -1286,15 +1274,7 @@ impl<W: Output> Expansion<W> {
             };
             let (hint, produced) = stepped.map_err(|e| refusal(e, &self.header[..self.header_len], self.given))?;
             self.sink.write_all(&self.step[..produced]).map_err(write_failure)?;
-            self.held += produced as u64;
             self.at_frame_end = hint == 0;
-            if self.at_frame_end {
-                // libzstd does not check the size at a frame that ends
-                // with an empty block.
-                if let Some(recorded) = self.recorded.filter(|&recorded| recorded != self.held) {
-                    return Err(size_mismatch(recorded, self.held));
-                }
-            }
             if self.at_frame_end && input.pos() < bytes.len() {
                 return Ok(input.pos());
             }
@@ -1313,8 +1293,8 @@ impl<W: Output> Expansion<W> {
     }
 }
 
-/// Which cmdlet a failure belongs to, which decides what a libzstd
-/// failure means.
+/// Which cmdlet a failure belongs to. The error record for a libzstd
+/// failure depends on it.
 #[derive(Clone, Copy)]
 enum Operation {
     Compress,
@@ -1340,6 +1320,26 @@ impl Ends<'_> {
     fn output(&self) -> String {
         self.to.map_or_else(|| "the output".to_string(), |p| format!("'{p}'"))
     }
+}
+
+/// The .NET exception an error of `category` is raised as, so that a
+/// script's `catch` can name it.
+fn exception_of(category: ErrorCategory) -> &'static str {
+    match category {
+        ErrorCategory::ObjectNotFound => "System.Management.Automation.ItemNotFoundException",
+        ErrorCategory::PermissionDenied => "System.UnauthorizedAccessException",
+        ErrorCategory::ResourceExists | ErrorCategory::ReadError | ErrorCategory::WriteError => "System.IO.IOException",
+        ErrorCategory::InvalidData => "System.IO.InvalidDataException",
+        ErrorCategory::ResourceUnavailable => "System.OutOfMemoryException",
+        ErrorCategory::InvalidArgument | ErrorCategory::InvalidType => "System.ArgumentException",
+        _ => "System.InvalidOperationException",
+    }
+}
+
+/// The error every record of this module is built from, raised as the
+/// exception `exception_of` gives for `category`.
+fn record(category: ErrorCategory, id: &'static str, message: impl Into<String>) -> PsError {
+    PsError::new(category, id, message).with_exception(exception_of(category))
 }
 
 /// `e` with `target` as its record's target object.
@@ -1372,27 +1372,31 @@ fn category_of(e: &io::Error, otherwise: ErrorCategory) -> ErrorCategory {
     }
 }
 
+/// Why a result in memory counts twice against -MaxMemory, for the
+/// messages about one that does not fit.
+const TWO_COPIES: &str = "Two copies of the result are in memory: the one being built and the byte[] that is returned";
+
 /// The error record for a failed operation.
 fn failed(operation: Operation, failure: Failure, ends: Ends<'_>) -> PsError {
     match failure {
         Failure::Read(e) => at(
-            PsError::new(category_of(&e, ErrorCategory::ReadError), "ZstdReadFailed", format!("Cannot read {}: {e}", ends.input())),
+            record(category_of(&e, ErrorCategory::ReadError), "ZstdReadFailed", format!("Cannot read {}: {e}", ends.input())),
             ends.from,
         ),
         Failure::Write(e) if e.kind() == io::ErrorKind::OutOfMemory => {
-            PsError::new(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold {} in memory: {e}", ends.output()))
+            record(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold {} in memory: {e}", ends.output()))
         }
         Failure::Write(e) => at(
-            PsError::new(category_of(&e, ErrorCategory::WriteError), "ZstdWriteFailed", format!("Cannot write {}: {e}", ends.output())),
+            record(category_of(&e, ErrorCategory::WriteError), "ZstdWriteFailed", format!("Cannot write {}: {e}", ends.output())),
             ends.to,
         ),
         Failure::Codec(e) => match operation {
             Operation::Compress => at(
-                PsError::new(ErrorCategory::InvalidOperation, "ZstdCompressFailed", format!("Cannot compress {}: libzstd reported {e}", ends.input())),
+                record(ErrorCategory::InvalidOperation, "ZstdCompressFailed", format!("Cannot compress {}: libzstd reported {e}", ends.input())),
                 ends.from,
             ),
             Operation::Expand => at(
-                PsError::new(ErrorCategory::InvalidData, "ZstdInvalidData", format!("Cannot expand {}: it is not valid zstd data ({e}).", ends.input())),
+                record(ErrorCategory::InvalidData, "ZstdInvalidData", format!("Cannot expand {}: it is not valid zstd data ({e}).", ends.input())),
                 ends.from,
             ),
         },
@@ -1403,31 +1407,31 @@ fn failed(operation: Operation, failure: Failure, ends: Ends<'_>) -> PsError {
             };
             let was_given = match given {
                 Given::Nothing => "no dictionary was given".to_string(),
-                Given::RawContent => "the dictionary given is raw content, which carries no id".to_string(),
+                Given::RawContent => "the dictionary given is raw content, which has no id".to_string(),
                 Given::WithId(id) => format!("dictionary {id} was given"),
             };
             at(
-                PsError::new(ErrorCategory::InvalidArgument, "ZstdDictionaryMismatch", format!("Cannot expand {}: {needs}, and {was_given}.", ends.input())),
+                record(ErrorCategory::InvalidArgument, "ZstdDictionaryMismatch", format!("Cannot expand {}: {needs}, and {was_given}.", ends.input())),
                 ends.from,
             )
         }
         Failure::WindowTooLarge { window, memory, dictionary, budget, besides } => {
-            let besides = if besides { ", with room besides for its result, which is held in memory twice" } else { "" };
+            let besides = if besides { ", plus twice the size of its result" } else { "" };
             let share = if dictionary > 0 { format!(", {dictionary} of them for the dictionary") } else { String::new() };
             let why = match budget {
-                _ if memory == u64::MAX => format!("a frame in it has a window of {window} bytes, more than libzstd expands at all"),
-                Some(budget) => format!("a frame in it has a window of {window} bytes, which takes {memory} bytes to expand{share}, more than -MaxMemory of {budget} bytes"),
+                _ if memory == u64::MAX => format!("a frame in it has a window of {window} bytes, more than libzstd can expand"),
+                Some(budget) => format!("a frame in it has a window of {window} bytes and needs {memory} bytes of memory to expand{share}, more than -MaxMemory of {budget} bytes"),
                 None => format!(
-                    "a frame in it has a window of {window} bytes, more than the {WINDOW_LIMIT_DEFAULT} bytes libzstd expands without -MaxMemory; -MaxMemory of {memory} bytes or more lets it{share}{besides}"
+                    "a frame in it has a window of {window} bytes, and the largest window without -MaxMemory is {WINDOW_LIMIT_DEFAULT} bytes. To expand it, use -MaxMemory with at least {memory} bytes{share}{besides}"
                 ),
             };
-            at(PsError::new(ErrorCategory::LimitsExceeded, "ZstdWindowTooLarge", format!("Cannot expand {}: {why}.", ends.input())), ends.from)
+            at(record(ErrorCategory::LimitsExceeded, "ZstdWindowTooLarge", format!("Cannot expand {}: {why}.", ends.input())), ends.from)
         }
         Failure::DictionaryTooLarge { needed, dictionary, budget } => at(
-            PsError::new(
+            record(
                 ErrorCategory::LimitsExceeded,
                 "ZstdBudgetTooSmall",
-                format!("Cannot expand {} within -MaxMemory of {budget} bytes: with its dictionary, expanding needs about {needed} bytes before any frame, {dictionary} of them for the dictionary.", ends.input()),
+                format!("Cannot expand {} within -MaxMemory of {budget} bytes: expanding with this dictionary needs about {needed} bytes before the first frame, {dictionary} of them for the dictionary.", ends.input()),
             ),
             ends.from,
         ),
@@ -1437,24 +1441,21 @@ fn failed(operation: Operation, failure: Failure, ends: Ends<'_>) -> PsError {
                 Operation::Expand => "expand",
             };
             let why = match result {
-                Some(result) => format!("its result of {result} bytes, as its frames record, would be held in memory twice, as it is built and as the byte[] written, and {} bytes of result is the most that fits", limit.most),
-                None => format!("its result is held in memory twice, as it is built and as the byte[] written, and it outgrew {} bytes, the most that fits", limit.most),
+                Some(result) => format!("its result is {result} bytes, and the largest result that fits is {} bytes. {TWO_COPIES}", limit.most),
+                None => format!("its result is larger than {} bytes, the largest that fits. {TWO_COPIES}", limit.most),
             };
             at(
-                PsError::new(ErrorCategory::LimitsExceeded, "ZstdBudgetTooSmall", format!("Cannot {verb} {} within -MaxMemory of {} bytes: {why}.", ends.input(), limit.budget)),
+                record(ErrorCategory::LimitsExceeded, "ZstdBudgetTooSmall", format!("Cannot {verb} {} within -MaxMemory of {} bytes: {why}.", ends.input(), limit.budget)),
                 ends.from,
             )
         }
         Failure::HeldOnceTooLarge { needed, result, dictionary, budget } => {
             let shares = if dictionary > 0 { format!("{dictionary} of them for the dictionary and {result} for its result") } else { format!("{result} of them for its result") };
             at(
-                PsError::new(
+                record(
                     ErrorCategory::LimitsExceeded,
                     "ZstdBudgetTooSmall",
-                    format!(
-                        "Cannot expand {} within -MaxMemory of {budget} bytes: it needs about {needed} bytes, {shares}, as its frames record, which is held in memory once, as the byte[] it is expanded into.",
-                        ends.input()
-                    ),
+                    format!("Cannot expand {} within -MaxMemory of {budget} bytes: it needs about {needed} bytes, {shares}.", ends.input()),
                 ),
                 ends.from,
             )
@@ -1509,15 +1510,14 @@ fn budget_too_small(working: u64, dictionary: u64, result: u64, budget: i64, set
     let who = if settings.threads == 0 { "on the calling thread" } else { "with one worker thread" };
     let twice = result.saturating_mul(2);
     let needs = working.saturating_add(twice);
-    let held = "which is held in memory twice, as it is built and as the byte[] written";
     let shares = match (dictionary > 0, result > 0) {
         (false, false) => String::new(),
         (true, false) => format!(", {dictionary} of them for the dictionary"),
-        (false, true) => format!(", {twice} of them for its result of up to {result} bytes, {held}"),
-        (true, true) => format!(", {dictionary} of them for the dictionary and {twice} for its result of up to {result} bytes, {held}"),
+        (false, true) => format!(", {twice} of them for its result of at most {result} bytes. {TWO_COPIES}"),
+        (true, true) => format!(", {dictionary} of them for the dictionary and {twice} for its result of at most {result} bytes. {TWO_COPIES}"),
     };
     at(
-        PsError::new(
+        record(
             ErrorCategory::LimitsExceeded,
             "ZstdBudgetTooSmall",
             format!("Cannot compress {} within -MaxMemory of {budget} bytes: at level {} {who} it needs about {needs} bytes{shares}.", ends.input(), settings.level),
@@ -1526,11 +1526,11 @@ fn budget_too_small(working: u64, dictionary: u64, result: u64, budget: i64, set
     )
 }
 
-/// The error record for input with no bytes in it, which holds no
+/// The error record for input with no bytes in it, which contains no
 /// frame and so is not zstd data.
 fn empty_input(ends: Ends<'_>) -> PsError {
     at(
-        PsError::new(ErrorCategory::InvalidData, "ZstdInvalidData", format!("Cannot expand {}: it is empty, and zstd data holds at least one frame.", ends.input())),
+        record(ErrorCategory::InvalidData, "ZstdInvalidData", format!("Cannot expand {}: it is empty, and zstd data contains at least one frame.", ends.input())),
         ends.from,
     )
 }
@@ -1541,14 +1541,14 @@ fn empty_input(ends: Ends<'_>) -> PsError {
 fn provider_path(ps: &Pipeline<'_>, path: &str) -> PsResult<PathBuf> {
     let resolved = ps.resolve_path(path, true).map_err(|e| {
         targeted(
-            PsError::new(ErrorCategory::InvalidArgument, "ZstdPathNotResolved", format!("Cannot resolve '{path}': {}", e.message)),
+            record(ErrorCategory::InvalidArgument, "ZstdPathNotResolved", format!("Cannot resolve '{path}': {}", e.message)),
             path,
         )
     })?;
     match resolved.as_slice() {
         [one] => Ok(PathBuf::from(one)),
         other => Err(targeted(
-            PsError::new(ErrorCategory::InvalidArgument, "ZstdPathNotResolved", format!("'{path}' resolves to {} paths, and one file is needed.", other.len())),
+            record(ErrorCategory::InvalidArgument, "ZstdPathNotResolved", format!("'{path}' resolves to {} paths, and one file is needed.", other.len())),
             path,
         )),
     }
@@ -1561,13 +1561,13 @@ fn provider_path(ps: &Pipeline<'_>, path: &str) -> PsResult<PathBuf> {
 /// exception as its type's name and message, and the engine raises
 /// `ItemNotFoundException` for a path or pattern that names nothing.
 fn matched_files(ps: &Pipeline<'_>, pattern: &str) -> Vec<PsResult<PathBuf>> {
-    let nothing = || targeted(PsError::new(ErrorCategory::ObjectNotFound, "ZstdInputNotFound", format!("Cannot find '{pattern}'.")), pattern);
+    let nothing = || targeted(record(ErrorCategory::ObjectNotFound, "ZstdInputNotFound", format!("Cannot find '{pattern}'.")), pattern);
     match ps.resolve_path(pattern, false) {
         Ok(found) if found.is_empty() => vec![Err(nothing())],
         Ok(found) => found.into_iter().map(|p| Ok(PathBuf::from(p))).collect(),
         Err(e) if e.message.starts_with("ItemNotFoundException") => vec![Err(nothing())],
         Err(e) => vec![Err(targeted(
-            PsError::new(ErrorCategory::InvalidArgument, "ZstdPathNotResolved", format!("Cannot resolve '{pattern}': {}", e.message)),
+            record(ErrorCategory::InvalidArgument, "ZstdPathNotResolved", format!("Cannot resolve '{pattern}': {}", e.message)),
             pattern,
         ))],
     }
@@ -1619,7 +1619,7 @@ fn named_default(src: &Path, operation: Operation) -> PsResult<OsString> {
     default_name(src, operation).ok_or_else(|| {
         let shown = src.display().to_string();
         targeted(
-            PsError::new(
+            record(
                 ErrorCategory::InvalidArgument,
                 "ZstdNoDestination",
                 format!("'{shown}' does not end in .zst, so it has no default destination. Name one with -DestinationPath."),
@@ -1652,10 +1652,10 @@ fn destination(ps: &Pipeline<'_>, given: Option<&str>, taken: &mut bool, src: &P
     if *taken {
         let input = src.display().to_string();
         return Err(targeted(
-            PsError::new(
+            record(
                 ErrorCategory::InvalidOperation,
                 "ZstdDestinationReused",
-                format!("-DestinationPath '{shown}' is one file, and an earlier input of this command took it, so '{input}' was not written."),
+                format!("No output was written for '{input}': -DestinationPath '{shown}' is one file, and an earlier input of this command already uses it."),
             ),
             &input,
         ));
@@ -1677,16 +1677,16 @@ fn pass_through(ps: &Pipeline<'_>, path: &str) -> PsResult<()> {
 /// The error record for an input file that could not be opened or read.
 fn input_error(e: &io::Error, shown: &str) -> PsError {
     let error = if e.kind() == io::ErrorKind::NotFound {
-        PsError::new(ErrorCategory::ObjectNotFound, "ZstdInputNotFound", format!("Cannot find '{shown}'."))
+        record(ErrorCategory::ObjectNotFound, "ZstdInputNotFound", format!("Cannot find '{shown}'."))
     } else {
-        PsError::new(category_of(e, ErrorCategory::ReadError), "ZstdReadFailed", format!("Cannot read '{shown}': {e}"))
+        record(category_of(e, ErrorCategory::ReadError), "ZstdReadFailed", format!("Cannot read '{shown}': {e}"))
     };
     targeted(error, shown)
 }
 
 /// The error record for an output file that could not be written.
 fn output_error(e: &io::Error, shown: &str) -> PsError {
-    targeted(PsError::new(category_of(e, ErrorCategory::WriteError), "ZstdWriteFailed", format!("Cannot write '{shown}': {e}")), shown)
+    targeted(record(category_of(e, ErrorCategory::WriteError), "ZstdWriteFailed", format!("Cannot write '{shown}': {e}")), shown)
 }
 
 /// Opens the file at `path` for reading, with its length. A directory
@@ -1696,7 +1696,7 @@ fn open_input(path: &Path, parameter: &str) -> PsResult<(File, u64)> {
     let meta = fs::metadata(path).map_err(|e| input_error(&e, &shown))?;
     if meta.is_dir() {
         return Err(targeted(
-            PsError::new(ErrorCategory::InvalidArgument, "ZstdInputIsDirectory", format!("'{shown}' is a directory, and {parameter} takes a file.")),
+            record(ErrorCategory::InvalidArgument, "ZstdInputIsDirectory", format!("'{shown}' is a directory, and {parameter} takes a file.")),
             &shown,
         ));
     }
@@ -1710,12 +1710,12 @@ fn open_input(path: &Path, parameter: &str) -> PsResult<(File, u64)> {
 /// from, or one it had no memory to load.
 fn dictionary_refused(e: &io::Error, what: &str, target: Option<&str>) -> PsError {
     let error = if e.kind() == io::ErrorKind::OutOfMemory {
-        PsError::new(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot load {what} as a dictionary: {e}"))
+        record(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot load {what} as a dictionary: {e}"))
     } else {
-        PsError::new(
+        record(
             ErrorCategory::InvalidData,
             "ZstdDictionaryInvalid",
-            format!("Cannot use {what} as a dictionary: it begins with zstd's dictionary magic number, and libzstd refused its tables ({e})."),
+            format!("Cannot use {what} as a dictionary: it begins with zstd's dictionary magic number, but libzstd cannot read its tables ({e})."),
         )
     };
     at(error, target)
@@ -1729,7 +1729,7 @@ fn dictionary_from_file(ps: &Pipeline<'_>, path: &str) -> PsResult<Dictionary> {
     let (file, size) = open_input(&file_path, "-DictionaryPath")?;
     let unheld = |e: &dyn std::fmt::Display| {
         targeted(
-            PsError::new(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the dictionary '{shown}' ({size} bytes) in memory: {e}")),
+            record(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the dictionary '{shown}' ({size} bytes) in memory: {e}")),
             &shown,
         )
     };
@@ -1738,7 +1738,7 @@ fn dictionary_from_file(ps: &Pipeline<'_>, path: &str) -> PsResult<Dictionary> {
     bytes.try_reserve_exact(wanted).map_err(|e| unheld(&e))?;
     file.take(size).read_to_end(&mut bytes).map_err(|e| input_error(&e, &shown))?;
     if bytes.len() != wanted {
-        let ended = io::Error::new(io::ErrorKind::UnexpectedEof, format!("it ended after {} of the {size} bytes it held when it was opened", bytes.len()));
+        let ended = io::Error::new(io::ErrorKind::UnexpectedEof, format!("it ended after {} of the {size} bytes it had when it was opened", bytes.len()));
         return Err(input_error(&ended, &shown));
     }
     Dictionary::checked(bytes).map_err(|e| dictionary_refused(&e, &format!("'{shown}'"), Some(&shown)))
@@ -1750,7 +1750,7 @@ fn dictionary_from_bytes(given: &PsObject) -> PsResult<Dictionary> {
     let pinned = given.pin::<u8>()?;
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(pinned.len()).map_err(|e| {
-        PsError::new(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the -Dictionary bytes ({} bytes) in memory: {e}", pinned.len()))
+        record(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the -Dictionary bytes ({} bytes) in memory: {e}", pinned.len()))
     })?;
     bytes.extend_from_slice(&pinned);
     drop(pinned);
@@ -1775,11 +1775,11 @@ fn check_destination(dest: &Path, force: bool) -> PsResult<()> {
     let shown = dest.display().to_string();
     match fs::metadata(dest) {
         Ok(meta) if meta.is_dir() => Err(targeted(
-            PsError::new(ErrorCategory::InvalidArgument, "ZstdDestinationIsDirectory", format!("'{shown}' is a directory, and -DestinationPath takes a file.")),
+            record(ErrorCategory::InvalidArgument, "ZstdDestinationIsDirectory", format!("'{shown}' is a directory, and -DestinationPath takes a file.")),
             &shown,
         )),
         Ok(_) if !force => Err(targeted(
-            PsError::new(ErrorCategory::ResourceExists, "ZstdDestinationExists", format!("'{shown}' already exists. Use -Force to replace it.")),
+            record(ErrorCategory::ResourceExists, "ZstdDestinationExists", format!("'{shown}' already exists. Use -Force to replace it.")),
             &shown,
         )),
         Ok(_) => Ok(()),
@@ -1824,7 +1824,7 @@ fn write_through_temporary<E>(
     let shown = dest.display().to_string();
     let Some(temp) = temporary_path(dest) else {
         return Err(targeted(
-            PsError::new(ErrorCategory::InvalidArgument, "ZstdWriteFailed", format!("'{shown}' does not name a file.")),
+            record(ErrorCategory::InvalidArgument, "ZstdWriteFailed", format!("'{shown}' does not name a file.")),
             &shown,
         ));
     };
@@ -1854,7 +1854,7 @@ enum Unmapped {
     Refused(io::Error),
     /// The temporary file could not be created, or, after a refused map,
     /// removed; filling the output failed; or renaming it onto its
-    /// destination did. The error record says which.
+    /// destination did. The error record shows which.
     Failed(PsError),
 }
 
@@ -1871,7 +1871,7 @@ fn write_mapped_through_temporary<E>(
     let shown = dest.display().to_string();
     let Some(temp) = temporary_path(dest) else {
         return Err(Unmapped::Failed(targeted(
-            PsError::new(ErrorCategory::InvalidArgument, "ZstdWriteFailed", format!("'{shown}' does not name a file.")),
+            record(ErrorCategory::InvalidArgument, "ZstdWriteFailed", format!("'{shown}' does not name a file.")),
             &shown,
         )));
     };
@@ -1952,7 +1952,7 @@ fn fitting(settings: Settings, size: Option<u64>, stable: bool, mapped: u64, res
 /// The error record for memory that could not be estimated.
 fn unestimated(e: &io::Error, ends: Ends<'_>) -> PsError {
     at(
-        PsError::new(ErrorCategory::InvalidOperation, "ZstdCompressFailed", format!("Cannot estimate the memory compressing {} takes: {e}", ends.input())),
+        record(ErrorCategory::InvalidOperation, "ZstdCompressFailed", format!("Cannot estimate the memory compressing {} takes: {e}", ends.input())),
         ends.from,
     )
 }
@@ -2051,7 +2051,7 @@ enum Direct<S> {
     Expanded(S),
     /// The space could not be made, for this reason.
     Unmade(String),
-    /// `stopping` answered yes; nothing is to be written.
+    /// `stopping` returned true; nothing is to be written.
     Stopped,
 }
 
@@ -2100,7 +2100,7 @@ enum Whole<S> {
     /// it are; when that is not because a frame records no content size,
     /// with the reason.
     Streamed(Option<String>),
-    /// `stopping` answered yes; nothing is to be written.
+    /// `stopping` returned true; nothing is to be written.
     Stopped,
 }
 
@@ -2131,13 +2131,13 @@ fn expand_whole<S: Space>(bytes: &[u8], dictionary: Option<&Dictionary>, budget:
     })
 }
 
-/// The expansion the records after a first one taken whole go on with: a
-/// chunk at a time, after the `taken` bytes of whole frames that first
-/// record held, into memory that starts with a copy of their result,
-/// `space`, of `result` bytes, within `budget` as `Expansion` counts it.
-/// From here the result is held twice, as it is built and as the byte[]
-/// written, so the copy is made only when the result so far fits that
-/// way.
+/// The expansion for the records after a first one that was expanded
+/// whole. It feeds them a chunk at a time, after the `taken` bytes of whole
+/// frames in the first record, into memory that starts with a copy of that
+/// record's result, `space`, of `result` bytes, within `budget` as
+/// `Expansion` counts it. From here the result is in memory twice, as it is
+/// built and as the byte[] written, so the copy is made only when the
+/// result so far fits that way.
 fn go_on_from<S: Space>(space: &mut S, taken: u64, result: u64, dictionary: Option<&Dictionary>, budget: Option<i64>) -> Result<Expansion<BufferSink>, Failure> {
     if let Some(budget) = budget {
         let share = Dictionary::expansion_share(dictionary);
@@ -2162,11 +2162,11 @@ fn go_on_from<S: Space>(space: &mut S, taken: u64, result: u64, dictionary: Opti
     Expansion::after_frames(BufferSink { bytes, limit: None }, taken, dictionary, budget)
 }
 
-/// The error record for bytes that never arrived: the InputObject set chosen
-/// with no -InputObject, or a `$null` record. It ends nothing; the records
-/// around a `$null` are taken as if it had not been sent.
+/// The error record for missing bytes: the InputObject set chosen with no
+/// -InputObject, or a `$null` record. The command does not end, and the
+/// other records are taken as if the `$null` had not been sent.
 fn no_input() -> PsError {
-    PsError::new(ErrorCategory::InvalidArgument, "ZstdNoInput", "No bytes were given: -InputObject takes a byte[], from the pipeline or by name.")
+    record(ErrorCategory::InvalidArgument, "ZstdNoInput", "No bytes were given: -InputObject takes a byte[], from the pipeline or by name.")
 }
 
 /// The error record for a record `pin` refused. A `byte[]` that would
@@ -2174,28 +2174,35 @@ fn no_input() -> PsError {
 fn not_bytes(record: &PsObject, pin_error: &PsError) -> PsError {
     let message = match record.type_name() {
         Ok(name) if name == "System.Byte[]" => format!("Cannot read this byte[]: {}", pin_error.message),
-        Ok(name) => format!("-InputObject takes a byte[], and this record reached it as a {name}."),
-        Err(e) => format!("-InputObject takes a byte[], and this record's type could not be read: {}", e.message),
+        Ok(name) => format!("-InputObject takes a byte[], and this input is a {name}."),
+        Err(e) => format!("-InputObject takes a byte[], and the type of this input could not be read: {}", e.message),
     };
-    PsError::new(ErrorCategory::InvalidType, "ZstdInputNotBytes", message)
+    self::record(ErrorCategory::InvalidType, "ZstdInputNotBytes", message)
 }
 
 /// Compresses files, or bytes, with Zstandard.
 ///
-/// With -Path or -LiteralPath, each file named is compressed on its own:
-/// a file that fails gets its own error record and the rest go on. Files
-/// piped from Get-ChildItem or Get-Item bind to -LiteralPath by their
-/// PSPath. A file is mapped into memory and handed to libzstd 1 MiB more at
-/// a time, or read in 1 MiB chunks when Windows will not map it or, within
-/// -MaxMemory, its map does not fit, and written to a temporary file beside
-/// its destination that is renamed onto it only when complete. The destination is the file's name with .zst added,
-/// beside it, unless -DestinationPath names a folder to write into or one
-/// file, which only the first input of the command may take. With
-/// -InputObject, a single byte[] is compressed in one
-/// piece, and the records of a longer pipeline are fed to libzstd as they
-/// arrive; the result is written as one byte[] when the pipeline ends.
-/// Every result is one zstd frame with a content checksum, whose header
-/// records the content size for a file or a single byte[].
+/// Use -Path or -LiteralPath to compress files, or pipe files from
+/// Get-ChildItem or Get-Item. Each file is compressed on its own. If a file
+/// cannot be compressed, the cmdlet writes an error record for it and
+/// continues with the remaining files.
+///
+/// Without -DestinationPath, the output is written to the same folder as
+/// the input. Its name is the input's name with .zst added. When
+/// -DestinationPath is a folder that exists, each output is written into
+/// that folder. Any other -DestinationPath is the name of one output file,
+/// and only the first input of the command can be written to it.
+///
+/// The output is written to a temporary file first. That file is renamed to
+/// the destination's name when it is complete, so a command that fails or
+/// is stopped leaves no partial output.
+///
+/// Use -InputObject to compress bytes in memory. The cmdlet returns one
+/// byte[] when the pipeline ends.
+///
+/// The output is one zstd frame, which contains a checksum of the content.
+/// For a file or a single byte[], the frame also records the size of the
+/// content.
 ///
 /// # Examples
 /// Compress-Zstd -Path .\app.log
@@ -2206,37 +2213,37 @@ fn not_bytes(record: &PsObject, pin_error: &PsError) -> PsError {
 #[cmdlet(verb = "Compress", noun = "Zstd", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo", "System.Byte[]"], help_uri = "https://variably-constant.github.io/Zstd/docs/reference/compress-zstd/")]
 #[derive(Default)]
 pub struct CompressZstd {
-    /// The files to compress. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location.
+    /// The files to compress. You can use wildcard characters to select several files. A relative path starts at the current PowerShell location.
     #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
-    /// The files to compress, each named exactly as written, wildcard characters included. A file piped from Get-ChildItem or Get-Item binds here by its PSPath.
+    /// The files to compress. Each name is used exactly as you write it, so characters such as * and ? are not wildcards here. Files piped from Get-ChildItem or Get-Item are passed to this parameter.
     #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, validate_not_null_or_empty)]
     pub literal_path: Vec<String>,
-    /// Where to write. Without it, each file is written beside itself under its name with .zst added. An existing folder receives each file under that name; any other path is one file, which only the first input of the command may take.
+    /// Where to write the output. Without this parameter, each output is written to the folder of its input, and .zst is added to the name. If this is a folder that exists, each output is written into it under that name. Any other path is the name of one output file, which only the first input of the command can use.
     #[param(position = 1, set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
     pub destination_path: Option<String>,
-    /// The bytes to compress, as a byte[]. A single byte piped from an enumerated array arrives as a byte[] of one, and an empty byte[] compresses to a frame of nothing. A $null record, or no -InputObject at all where the bytes are expected, is refused with ZstdNoInput.
+    /// The bytes to compress, as a byte[]. When you pipe an array, PowerShell sends each byte on its own, and the cmdlet compresses them together. An empty byte[] compresses to a frame with no content. A $null value, or no -InputObject at all, gives the error ZstdNoInput.
     #[param(set = ["InputObject", "InputObjectDictionary"], value_from_pipeline, clr = "byte[]", allow_empty_collection)]
     pub input_object: Option<PsObject>,
-    /// A dictionary file, named exactly as written: one in zstd's format, whose id each frame's header then records, or any other file, whose bytes are used as raw content. Expanding the output needs the same dictionary.
+    /// A dictionary file. Its name is used exactly as you write it. The file can be a dictionary in zstd's format, such as New-ZstdDictionary writes, and each frame then records the dictionary's id. The bytes of any other file are used as raw content. You need the same dictionary to expand the output.
     #[param(set = ["Path", "LiteralPath", "InputObject"], validate_not_null_or_empty)]
     pub dictionary_path: Option<String>,
-    /// A dictionary as a byte[], taken as -DictionaryPath takes a file's bytes.
+    /// A dictionary as a byte[]. The bytes are used in the same way as the bytes of a -DictionaryPath file.
     #[param(mandatory, set = ["PathDictionary", "LiteralPathDictionary", "InputObjectDictionary"], clr = "byte[]")]
     pub dictionary: PsObject,
-    /// The compression level, 1 to 22. Higher levels trade speed for a smaller output. The default is 3, libzstd's own default.
+    /// The compression level, from 1 to 22. A higher level usually makes the output smaller and takes longer. The default is 3, libzstd's own default.
     #[param(validate_range(1, 22))]
     pub level: Option<i32>,
-    /// Worker threads libzstd compresses with, 0 to 256. The default, 0, compresses on the calling thread.
+    /// The number of worker threads that libzstd compresses with, from 0 to 256. The default is 0. The work is then done on the calling thread, which is the thread the cmdlet runs on.
     #[param(validate_range(0, 256))]
     pub threads: Option<i32>,
-    /// The most memory, in bytes, the command may commit, 1MB or more: what libzstd takes, estimated before any work starts, a dictionary, the command's own buffers, the page tables of a file's map, and on bytes the result, which is held in memory twice. A file whose map does not fit is read a chunk at a time. Compression uses as many of the -Threads worker threads as fit, and is refused when the calling thread, or one worker, does not fit. Without it, compression uses the worker threads asked for.
+    /// The most memory that the command may commit, in bytes. The smallest value is 1MB. Committed memory is memory that Windows must keep in RAM or in the page file. The cmdlet estimates the memory before it starts to compress. The estimate counts libzstd, the dictionary and the cmdlet's own buffers. For bytes, it also counts two copies of the result. If the worker threads in -Threads do not all fit, the cmdlet uses fewer and writes a warning. If the work does not fit at all, the cmdlet writes the error ZstdBudgetTooSmall. Without this parameter, there is no limit.
     #[param(validate_range(1048576, 9223372036854775807))]
     pub max_memory: Option<i64>,
-    /// Replaces a destination file that exists.
+    /// Replaces the destination file if it exists.
     #[param(set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
     pub force: bool,
-    /// Writes the FileInfo of each file written.
+    /// Returns a FileInfo object for each file that was written.
     #[param(set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
     pub pass_thru: bool,
     /// What -InputObject has delivered so far.
@@ -2266,19 +2273,19 @@ fn report_fit(ps: &Pipeline<'_>, asked: u32, settings: Settings, fitted: Option<
         return Ok(());
     };
     let held = match result {
-        Some(most) => format!(", and its result of up to {most} bytes, held in memory twice"),
+        Some(most) => format!(", plus twice its result of at most {most} bytes"),
         None => String::new(),
     };
     if settings.threads < asked {
-        // Written whatever -WarningAction says, as PowerShell's own
-        // commands write theirs, so -WarningVariable collects it.
+        // Written for every value of -WarningAction, as PowerShell's own
+        // commands do, so -WarningVariable collects it.
         ps.warning(&format!(
-            "Compressing {} with {} of the {asked} worker threads asked for, the most that fit -MaxMemory of {budget} bytes: estimated at {estimate} bytes{held}.",
+            "Compressing {} with {} worker threads instead of {asked}, because more do not fit -MaxMemory of {budget} bytes. Estimated memory: {estimate} bytes{held}.",
             ends.input(),
             settings.threads
         ))?;
     }
-    pwrs::verbose!(ps, "Within -MaxMemory of {budget} bytes: level {} with {} worker threads, estimated at {estimate} bytes{held}.", settings.level, settings.threads)?;
+    pwrs::verbose!(ps, "Within -MaxMemory of {budget} bytes: level {} with {} worker threads. Estimated memory: {estimate} bytes{held}.", settings.level, settings.threads)?;
     Ok(())
 }
 
@@ -2306,7 +2313,7 @@ impl CompressZstd {
     /// Takes one -InputObject record: the first is held, and from the
     /// second on every record is fed to libzstd as it arrives. A record
     /// that is not bytes ends the command, because the frame would
-    /// otherwise go on without its bytes.
+    /// otherwise be missing its bytes.
     fn take_record(&mut self, ps: &Pipeline<'_>, record: &PsObject) -> PsResult<()> {
         with_record_bytes(record, |_| ()).map_err(PsError::terminating)?;
         let stopping = || ps.stopping();
@@ -2364,8 +2371,8 @@ impl CompressZstd {
 
     /// Writes the frame for everything -InputObject delivered: one piece
     /// with its length for one record, an empty byte[] included, and the
-    /// streamed frame for more. When no record reached the cmdlet, such as
-    /// when the binder refused every one, nothing is written.
+    /// streamed frame for more. When no record was passed to the cmdlet,
+    /// such as when the binder refused every one, nothing is written.
     fn finish_piped(&mut self, ps: &Pipeline<'_>) -> PsResult<()> {
         let settings = Settings::from_parameters(self.level, self.threads)?;
         let dictionary = self.loaded.as_ref();
@@ -2391,8 +2398,9 @@ impl CompressZstd {
         !self.path.is_empty() || !self.literal_path.is_empty()
     }
 
-    /// Compresses every file -Path or -LiteralPath names, each on its own:
-    /// one that fails gets its own error record, and the rest go on.
+    /// Compresses every file -Path or -LiteralPath names, each on its own.
+    /// A file that fails gets an error record, and the others are still
+    /// compressed.
     fn compress_files(&mut self, ps: &Pipeline<'_>) -> PsResult<()> {
         let settings = Settings::from_parameters(self.level, self.threads)?;
         for source in named_files(ps, &self.path, &self.literal_path) {
@@ -2424,8 +2432,8 @@ impl CompressZstd {
         // A file with bytes in it is read from a map of it, the first
         // `size` bytes, which libzstd takes as a stable input. Within a
         // budget the map's page tables count too, and a file whose map
-        // does not fit is read a chunk at a time, as one Windows will not
-        // map is.
+        // does not fit is read a chunk at a time, as is one that Windows
+        // cannot map.
         let mut fitted = None;
         let mut beyond = None;
         let mapped = if size == 0 {
@@ -2448,7 +2456,7 @@ impl CompressZstd {
                 match map_input(&file, size) {
                     Ok(map) => Some(map),
                     Err(e) => {
-                        pwrs::verbose!(ps, "Cannot map '{from}' into memory ({e}); reading it a chunk at a time instead.")?;
+                        pwrs::verbose!(ps, "Cannot map '{from}' into memory ({e}). Reading it a chunk at a time instead.")?;
                         fitted = None;
                         None
                     }
@@ -2465,7 +2473,7 @@ impl CompressZstd {
                     if let Some(working) = beyond {
                         pwrs::verbose!(
                             ps,
-                            "Reading '{from}' a chunk at a time: mapping it takes {} bytes of page tables, and with them compressing it needs about {working} bytes, more than -MaxMemory of {budget} bytes.",
+                            "Reading '{from}' a chunk at a time and not mapping it: with {} bytes of page tables for the map, compressing it needs about {working} bytes, more than -MaxMemory of {budget} bytes.",
                             page_tables(size)
                         )?;
                     }
@@ -2505,9 +2513,9 @@ impl CompressZstd {
 }
 
 impl Cmdlet for CompressZstd {
-    /// Loads the dictionary given, if any, before any input is read. One
-    /// that cannot be loaded is reported once, and the command then does
-    /// nothing more.
+    /// Loads the dictionary given, if any, before any input is read. If it
+    /// cannot be loaded, one error is reported and the command does nothing
+    /// more.
     fn begin(&mut self, ps: &Pipeline<'_>) -> PsResult<()> {
         match given_dictionary(ps, &self.dictionary, self.dictionary_path.as_deref()) {
             Ok(loaded) => {
@@ -2546,29 +2554,36 @@ impl Cmdlet for CompressZstd {
 
 /// Expands Zstandard-compressed data from files, or bytes.
 ///
-/// With -Path or -LiteralPath, each file named is expanded on its own: a
-/// file that fails gets its own error record and the rest go on. Files
-/// piped from Get-ChildItem or Get-Item bind to -LiteralPath by their
-/// PSPath. A file is expanded in 1 MiB chunks into a temporary file. A
-/// frame whose window does not fit that way, over 128 MiB without
-/// -MaxMemory or taking more than -MaxMemory to expand, sends the file to
-/// be written in place instead, through a map
-/// of it and of a temporary file as long as its frames' content sizes add
-/// up to, when every frame records its content size. The temporary file is
-/// beside the destination and is renamed onto it only when complete. The
-/// destination is the file's name without its .zst, beside it, unless
-/// -DestinationPath names a folder to write into or one file, which only
-/// the first input of the command may take; a file not named .zst needs
-/// -DestinationPath. With -InputObject, the result is written as one
-/// byte[] when the pipeline ends. A first record whose frames all record
-/// their content size, as the frames Compress-Zstd writes from a file or
-/// a single byte[] do, is expanded straight into a byte[] of the size they
-/// add up to, which takes a frame of any window; other bytes, and the
-/// records after the first, are fed to libzstd as they arrive. Every frame
-/// in the input is expanded, in order. Input that is empty, ends inside a
-/// frame, holds bytes after a frame that do not begin another, or fails a
-/// frame's checksum is refused with an error record, and nothing is
-/// written.
+/// Use -Path or -LiteralPath to expand files, or pipe files from
+/// Get-ChildItem or Get-Item. Each file is expanded on its own. If a file
+/// cannot be expanded, the cmdlet writes an error record for it and
+/// continues with the remaining files.
+///
+/// Without -DestinationPath, the output is written to the same folder as
+/// the input. Its name is the input's name without .zst. If the input's name
+/// does not end in .zst, you must use -DestinationPath. When
+/// -DestinationPath is a folder that exists, each output is written into
+/// that folder. Any other -DestinationPath is the name of one output file,
+/// and only the first input of the command can be written to it.
+///
+/// The output is written to a temporary file first. That file is renamed to
+/// the destination's name when it is complete, so a command that fails or
+/// is stopped leaves no partial output.
+///
+/// Use -InputObject to expand bytes in memory. The cmdlet returns one
+/// byte[] when the pipeline ends.
+///
+/// The input can contain several zstd frames, one after another. They are
+/// expanded in order into one output. The cmdlet writes an error record and
+/// no output when the input is empty, when it ends inside a frame, when the
+/// bytes after a frame do not begin another frame, or when a checksum does
+/// not match.
+///
+/// To expand a frame, libzstd keeps the most recent part of the output in
+/// memory. That part is called the window. Without -MaxMemory, the largest
+/// window is 128 MiB. A frame with a larger window can still be expanded
+/// when every frame in the input records the size of its content, as the
+/// frames that Compress-Zstd writes from files do.
 ///
 /// # Examples
 /// Expand-Zstd -Path .\app.log.zst
@@ -2578,31 +2593,31 @@ impl Cmdlet for CompressZstd {
 #[cmdlet(verb = "Expand", noun = "Zstd", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo", "System.Byte[]"], help_uri = "https://variably-constant.github.io/Zstd/docs/reference/expand-zstd/")]
 #[derive(Default)]
 pub struct ExpandZstd {
-    /// The files to expand. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location.
+    /// The files to expand. You can use wildcard characters to select several files. A relative path starts at the current PowerShell location.
     #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
-    /// The files to expand, each named exactly as written, wildcard characters included. A file piped from Get-ChildItem or Get-Item binds here by its PSPath.
+    /// The files to expand. Each name is used exactly as you write it, so characters such as * and ? are not wildcards here. Files piped from Get-ChildItem or Get-Item are passed to this parameter.
     #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, validate_not_null_or_empty)]
     pub literal_path: Vec<String>,
-    /// Where to write. Without it, each file is written beside itself under its name without .zst. An existing folder receives each file under that name; any other path is one file, which only the first input of the command may take.
+    /// Where to write the output. Without this parameter, each output is written to the folder of its input, and .zst is removed from the name. If this is a folder that exists, each output is written into it under that name. Any other path is the name of one output file, which only the first input of the command can use.
     #[param(position = 1, set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
     pub destination_path: Option<String>,
-    /// The zstd data to expand, as a byte[]. A single byte piped from an enumerated array arrives as a byte[] of one. A $null record, or no -InputObject at all where the bytes are expected, is refused with ZstdNoInput.
+    /// The zstd data to expand, as a byte[]. When you pipe an array, PowerShell sends each byte on its own, and the cmdlet expands them together. A $null value, or no -InputObject at all, gives the error ZstdNoInput.
     #[param(set = ["InputObject", "InputObjectDictionary"], value_from_pipeline, clr = "byte[]", allow_empty_collection)]
     pub input_object: Option<PsObject>,
-    /// The dictionary the data was compressed with, as a file named exactly as written. A frame whose header names a dictionary other than this one is refused.
+    /// The file of the dictionary that the data was compressed with. Its name is used exactly as you write it. If a frame records the id of a different dictionary, the cmdlet writes the error ZstdDictionaryMismatch.
     #[param(set = ["Path", "LiteralPath", "InputObject"], validate_not_null_or_empty)]
     pub dictionary_path: Option<String>,
-    /// The dictionary the data was compressed with, as a byte[], taken as -DictionaryPath takes a file's bytes.
+    /// The dictionary that the data was compressed with, as a byte[]. The bytes are used in the same way as the bytes of a -DictionaryPath file.
     #[param(mandatory, set = ["PathDictionary", "LiteralPathDictionary", "InputObjectDictionary"], clr = "byte[]")]
     pub dictionary: PsObject,
-    /// The most memory, in bytes, the command may commit, 1MB or more: what libzstd takes for a frame's window, a dictionary, the command's own buffers, the page tables of a file's map, and on bytes the result. The result is held in memory once when the bytes are one record whose frames all record their content size, expanded straight into the byte[] written with no window, and twice otherwise, as it is built and as the byte[] written. A frame that does not fit a chunk at a time sends a file to be written in place, which takes a frame of any window, when all its frames record their content size and the page tables of both files' maps fit; otherwise the frame is refused. Without it, a frame expanded a chunk at a time may have a window of up to 128 MiB, libzstd's own limit.
+    /// The most memory that the command may commit, in bytes. The smallest value is 1MB. Committed memory is memory that Windows must keep in RAM or in the page file. The cmdlet checks each frame before it expands it. It counts the frame's window, the dictionary and the cmdlet's own buffers, and for bytes it also counts the result. If a frame does not fit, the cmdlet writes the error ZstdWindowTooLarge or ZstdBudgetTooSmall. Without this parameter, there is no limit on the memory, and libzstd's own limit of 128 MiB applies to the window.
     #[param(validate_range(1048576, 9223372036854775807))]
     pub max_memory: Option<i64>,
-    /// Replaces a destination file that exists.
+    /// Replaces the destination file if it exists.
     #[param(set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
     pub force: bool,
-    /// Writes the FileInfo of each file written.
+    /// Returns a FileInfo object for each file that was written.
     #[param(set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
     pub pass_thru: bool,
     /// What -InputObject has delivered so far.
@@ -2621,9 +2636,9 @@ impl ExpandZstd {
     /// size they add up to, which the host makes, as `expand_whole` takes
     /// it. Otherwise, and from the second record on, each record is fed to
     /// libzstd as it arrives, after a copy of the first record's result
-    /// when that was taken whole, as `go_on_from` goes on. A record that is
-    /// not bytes ends the command, because the data would otherwise go on
-    /// without its bytes.
+    /// when that was taken whole, which `go_on_from` makes. A record that is
+    /// not bytes ends the command, because the data would otherwise be
+    /// missing its bytes.
     fn take_record(&mut self, ps: &Pipeline<'_>, record: &PsObject) -> PsResult<()> {
         with_record_bytes(record, |_| ()).map_err(PsError::terminating)?;
         let stopping = || ps.stopping();
@@ -2687,9 +2702,9 @@ impl ExpandZstd {
     /// `byte[]`, once the data is whole frames: the byte[] the first
     /// record expanded into when it was taken whole and no record followed
     /// it, and otherwise the result built a chunk at a time. Records that
-    /// held no bytes at all are refused, as they hold no frame. When no
-    /// record reached the cmdlet, such as when the binder refused every
-    /// one, nothing is written, output or error.
+    /// contained no bytes at all are refused, as they contain no frame. When
+    /// no record was passed to the cmdlet, such as when the binder refused
+    /// every one, nothing is written, output or error.
     fn finish_piped(&mut self, ps: &Pipeline<'_>) -> PsResult<()> {
         match std::mem::take(&mut self.unpacking) {
             Unpacking::Waiting => Ok(()),
@@ -2719,8 +2734,9 @@ impl ExpandZstd {
         !self.path.is_empty() || !self.literal_path.is_empty()
     }
 
-    /// Expands every file -Path or -LiteralPath names, each on its own:
-    /// one that fails gets its own error record, and the rest go on.
+    /// Expands every file -Path or -LiteralPath names, each on its own. A
+    /// file that fails gets an error record, and the others are still
+    /// expanded.
     fn expand_files(&mut self, ps: &Pipeline<'_>) -> PsResult<()> {
         for source in named_files(ps, &self.path, &self.literal_path) {
             if ps.stopping() {
@@ -2755,8 +2771,8 @@ impl ExpandZstd {
             dictionary_fits(share, budget).map_err(|failure| failed(Operation::Expand, failure, ends))?;
         }
         // The file is expanded a chunk at a time, each frame's window checked
-        // before libzstd sees it. A frame whose window does not fit that way
-        // sends the file to be written in place instead.
+        // before libzstd is given the frame. When a window does not fit that
+        // way, the file is written in place instead.
         let refused = Cell::new(None);
         let streamed = {
             let mut input = &file;
@@ -2774,7 +2790,7 @@ impl ExpandZstd {
         // Writes the file in place, through a map of it and a map of a
         // temporary file as long as its frames' content sizes add up to,
         // which takes a frame of any window. `Ok(None)` when it cannot be:
-        // a frame records no content size, Windows will not map a file, or,
+        // a frame records no content size, Windows cannot map a file, or,
         // within a budget, what writing in place takes does not fit.
         let in_place = |window: u64| -> PsResult<Option<Option<u64>>> {
             if let Some(budget) = budget {
@@ -2782,7 +2798,7 @@ impl ExpandZstd {
                 if !fits(needed, budget) {
                     pwrs::verbose!(
                         ps,
-                        "Cannot expand '{from}' in place: mapping it takes {} bytes of page tables, and with them it needs about {needed} bytes, more than -MaxMemory of {budget} bytes.",
+                        "Cannot expand '{from}' in place: with {} bytes of page tables for its map, it needs about {needed} bytes, more than -MaxMemory of {budget} bytes.",
                         page_tables(size)
                     )?;
                     return Ok(None);
@@ -2791,7 +2807,7 @@ impl ExpandZstd {
             let input = match map_input(&file, size) {
                 Ok(map) => map,
                 Err(e) => {
-                    pwrs::verbose!(ps, "Cannot expand '{from}' in place: Windows will not map it ({e}).")?;
+                    pwrs::verbose!(ps, "Cannot expand '{from}' in place: Windows cannot map it into memory ({e}).")?;
                     return Ok(None);
                 }
             };
@@ -2820,7 +2836,7 @@ impl ExpandZstd {
                     return Ok(None);
                 }
             }
-            pwrs::verbose!(ps, "Expanding '{from}' in place: a frame in it has a window of {window} bytes, which does not fit a chunk at a time.")?;
+            pwrs::verbose!(ps, "Expanding '{from}' in place: a frame in it has a window of {window} bytes, which is too large to expand a chunk at a time.")?;
             match write_mapped_through_temporary(&dest, total, |output| expand_mapped(&input, output, dictionary, &stopping), |failure| failed(Operation::Expand, failure, ends)) {
                 Ok(written) => Ok(Some(written)),
                 Err(Unmapped::Failed(error)) => Err(error),
@@ -2906,13 +2922,13 @@ fn train(samples: &[u8], sizes: &[usize], max_size: usize) -> io::Result<Vec<u8>
 /// `total` bytes in all.
 fn training_failed(e: &io::Error, count: usize, total: usize, to: &str) -> PsError {
     let error = if e.kind() == io::ErrorKind::OutOfMemory {
-        PsError::new(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the dictionary for '{to}' in memory: {e}"))
+        record(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the dictionary for '{to}' in memory: {e}"))
     } else {
-        PsError::new(
+        record(
             ErrorCategory::InvalidOperation,
             "ZstdDictionaryTrainingFailed",
             format!(
-                "Cannot train a dictionary from {count} samples of {total} bytes in all: libzstd reported '{e}'. Its trainer needs at least 7 samples and 8 bytes of them in all, and refuses 4294967295 bytes or more in all."
+                "Cannot train a dictionary from {count} samples of {total} bytes in all: libzstd reported '{e}'. Its trainer needs at least 7 samples, with 8 bytes or more in the first three quarters of them, and refuses 4294967295 bytes or more in all."
             ),
         )
     };
@@ -2929,9 +2945,9 @@ struct Samples {
 
 impl Samples {
     /// Reads the file at `src`, which `parameter` named, as one more
-    /// sample, a chunk at a time, asking `stopping` before each chunk;
-    /// `Ok(false)` means it answered yes. A sample that is not read whole
-    /// is left out.
+    /// sample, a chunk at a time. `stopping` is called before each chunk;
+    /// when it returns true, the result is `Ok(false)`. A sample that is not
+    /// read whole is left out.
     fn read(&mut self, src: &Path, parameter: &str, stopping: &dyn Fn() -> bool) -> PsResult<bool> {
         let (file, size) = open_input(src, parameter)?;
         let start = self.bytes.len();
@@ -2947,12 +2963,12 @@ impl Samples {
         }
     }
 
-    /// Appends the `size` bytes `file` held when it was opened, after
-    /// reserving room for all of them.
+    /// Appends the `size` bytes `file` had when it was opened, after
+    /// reserving memory for all of them.
     fn append(&mut self, mut file: File, size: u64, src: &Path, stopping: &dyn Fn() -> bool) -> PsResult<bool> {
         let shown = src.display().to_string();
         let unheld = |e: &dyn std::fmt::Display| {
-            targeted(PsError::new(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the sample '{shown}' ({size} bytes) in memory: {e}")), &shown)
+            targeted(record(ErrorCategory::ResourceUnavailable, "ZstdOutOfMemory", format!("Cannot hold the sample '{shown}' ({size} bytes) in memory: {e}")), &shown)
         };
         let wanted = usize::try_from(size).map_err(|e| unheld(&e))?;
         self.bytes.try_reserve(wanted).map_err(|e| unheld(&e))?;
@@ -2974,7 +2990,7 @@ impl Samples {
             };
             self.bytes.truncate(at + n);
             if n == 0 {
-                let ended = io::Error::new(io::ErrorKind::UnexpectedEof, format!("it ended after {taken} of the {size} bytes it held when it was opened"));
+                let ended = io::Error::new(io::ErrorKind::UnexpectedEof, format!("it ended after {taken} of the {size} bytes it had when it was opened"));
                 return Err(input_error(&ended, &shown));
             }
             taken += n;
@@ -2985,18 +3001,23 @@ impl Samples {
 
 /// Trains a Zstandard dictionary from sample files.
 ///
-/// Each file -Path or -LiteralPath names is one sample, and files piped
-/// from Get-ChildItem or Get-Item bind to -LiteralPath by their PSPath.
-/// The samples are read into memory
-/// together, since libzstd's trainer takes them as one buffer, and the
-/// dictionary it trains, at most -MaxSize bytes, is written to
-/// -DestinationPath through a temporary file beside it that is renamed
-/// onto it only when complete. A sample that cannot be read gets its own
-/// error record, and training goes on with the rest. libzstd's trainer
-/// needs at least 7 samples and 8 bytes of them in all, and refuses
-/// 4294967295 bytes or more in all. Training runs in libzstd without a
-/// pause, so a stop during it takes effect when it returns, and nothing is
-/// written.
+/// A dictionary contains data that many small files have in common.
+/// Compress-Zstd can use it to make each of those files much smaller.
+///
+/// Each file in -Path or -LiteralPath is one sample. You can also pipe
+/// files from Get-ChildItem or Get-Item. If a sample cannot be read, the
+/// cmdlet writes an error record for it and trains on the other samples.
+/// All samples are read into memory.
+///
+/// libzstd builds the dictionary from the first three quarters of the
+/// samples and tests it on the rest. It needs at least 7 samples, with 8
+/// bytes or more in the first three quarters of them. All samples together
+/// must have fewer than 4294967295 bytes.
+///
+/// The dictionary is written to a temporary file first. That file is
+/// renamed to the name in -DestinationPath when it is complete. If you stop
+/// the command while libzstd is training, the command ends when the
+/// training is finished, and no dictionary is written.
 ///
 /// # Examples
 /// New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\json.dict
@@ -3005,22 +3026,22 @@ impl Samples {
 #[cmdlet(verb = "New", noun = "ZstdDictionary", default_parameter_set = "Path", supports_should_process, output = ["System.IO.FileInfo"], help_uri = "https://variably-constant.github.io/Zstd/docs/reference/new-zstddictionary/")]
 #[derive(Default)]
 pub struct NewZstdDictionary {
-    /// The sample files, each one sample. Wildcard characters select every file they match, and a relative path is resolved against the current PowerShell location.
+    /// The sample files. Each file is one sample. You can use wildcard characters to select several files. A relative path starts at the current PowerShell location.
     #[param(mandatory, position = 0, set = "Path", validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
-    /// The sample files, each one sample, named exactly as written, wildcard characters included. A file piped from Get-ChildItem or Get-Item binds here by its PSPath.
+    /// The sample files. Each file is one sample. Each name is used exactly as you write it, so characters such as * and ? are not wildcards here. Files piped from Get-ChildItem or Get-Item are passed to this parameter.
     #[param(mandatory, set = "LiteralPath", literal_path, validate_not_null_or_empty)]
     pub literal_path: Vec<String>,
-    /// The file to write the dictionary to. A folder is refused.
+    /// The file to write the dictionary to. It cannot be a folder.
     #[param(mandatory, position = 1, validate_not_null_or_empty)]
     pub destination_path: String,
-    /// The largest dictionary to train, in bytes, 256 to 2147483647. The default, 112640, is the zstd command line tool's.
+    /// The largest size of the dictionary in bytes, from 256 to 2147483647. The default is 112640, the same as the zstd command line tool's.
     #[param(validate_range(256, 2147483647))]
     pub max_size: Option<i32>,
-    /// Replaces a destination file that exists.
+    /// Replaces the destination file if it exists.
     #[param]
     pub force: bool,
-    /// Writes the FileInfo of the dictionary written.
+    /// Returns a FileInfo object for the dictionary file.
     #[param]
     pub pass_thru: bool,
     /// The dictionary's file, once -DestinationPath is accepted and the write confirmed; without it the command does nothing more.
@@ -3031,8 +3052,8 @@ pub struct NewZstdDictionary {
 
 impl NewZstdDictionary {
     /// Reads every file -Path or -LiteralPath names as a sample, each on
-    /// its own: one that fails gets its own error record, and the rest go
-    /// on.
+    /// its own. A file that fails gets an error record, and the others are
+    /// still read.
     fn read_samples(&mut self, ps: &Pipeline<'_>) -> PsResult<()> {
         let stopping = || ps.stopping();
         for source in named_files(ps, &self.path, &self.literal_path) {
@@ -3054,7 +3075,7 @@ impl NewZstdDictionary {
         let Samples { bytes, sizes } = std::mem::take(&mut self.samples);
         let max_size = self.max_size.unwrap_or(DICTIONARY_SIZE_DEFAULT);
         let capacity = usize::try_from(max_size).map_err(|e| {
-            targeted(PsError::new(ErrorCategory::InvalidOperation, "ZstdDictionaryTrainingFailed", format!("-MaxSize {max_size} is not a size in bytes: {e}")), &to)
+            targeted(record(ErrorCategory::InvalidOperation, "ZstdDictionaryTrainingFailed", format!("-MaxSize {max_size} is not a size in bytes: {e}")), &to)
         })?;
         pwrs::verbose!(ps, "Training a dictionary of at most {max_size} bytes from {} samples of {} bytes in all.", sizes.len(), bytes.len())?;
         let trained = train(&bytes, &sizes, capacity).map_err(|e| training_failed(&e, sizes.len(), bytes.len(), &to))?;
@@ -3134,7 +3155,7 @@ mod tests {
     fn packed_with(data: &[u8], settings: Settings, dictionary: Option<&Dictionary>) -> Result<Vec<u8>, Failure> {
         let mut sink = BufferSink::default();
         let finished = compress(&mut &data[..], &mut sink, Some(data.len() as u64), settings, dictionary, &never)?;
-        assert!(finished, "compression stopped without being asked to");
+        assert!(finished, "compression stopped with no stop request");
         Ok(sink.bytes)
     }
 
@@ -3147,7 +3168,7 @@ mod tests {
     fn unpacked_with(data: &[u8], dictionary: Option<&Dictionary>) -> Result<Vec<u8>, Failure> {
         let mut sink = BufferSink::default();
         let finished = expand(&mut &data[..], &mut sink, dictionary, None, &never)?;
-        assert!(finished, "expansion stopped without being asked to");
+        assert!(finished, "expansion stopped with no stop request");
         Ok(sink.bytes)
     }
 
@@ -3285,7 +3306,7 @@ mod tests {
     }
 
     #[test]
-    fn tells_endpoint_errors_from_libzstd_errors() -> TestResult {
+    fn separates_endpoint_errors_from_libzstd_errors() -> TestResult {
         let written = compress(&mut &b"abc"[..], RefusingSink, Some(3), LEVEL_3, None, &never);
         assert!(matches!(written, Err(Failure::Write(_))), "{written:?}");
         let frame = packed(b"abc", LEVEL_3)?;
@@ -3306,7 +3327,7 @@ mod tests {
     fn streamed(data: &[u8], size: usize, settings: Settings) -> Result<Vec<u8>, Failure> {
         let mut stream = Compression::new(settings, None, None)?;
         for piece in data.chunks(size.max(1)) {
-            assert!(stream.feed(piece, &never)?, "compression stopped without being asked to");
+            assert!(stream.feed(piece, &never)?, "compression stopped with no stop request");
         }
         let (frame, taken, _) = stream.finish()?;
         assert_eq!(taken, data.len() as u64);
@@ -3318,7 +3339,7 @@ mod tests {
     fn unstreamed_with(data: &[u8], size: usize, dictionary: Option<&Dictionary>) -> Result<Vec<u8>, Failure> {
         let mut expansion = Expansion::new(BufferSink::default(), dictionary, None)?;
         for piece in data.chunks(size.max(1)) {
-            assert!(expansion.feed(piece, &never)?, "expansion stopped without being asked to");
+            assert!(expansion.feed(piece, &never)?, "expansion stopped with no stop request");
         }
         assert_eq!(expansion.taken, data.len() as u64);
         expansion.finish().map(|sink| sink.bytes)
@@ -3471,7 +3492,7 @@ mod tests {
         let dictionary = trained(40, 1, 4096)?;
         assert!(dictionary.bytes.len() <= 4096, "{} bytes", dictionary.bytes.len());
         assert_eq!(&dictionary.bytes[..4], &[0x37, 0xA4, 0x30, 0xEC], "dictionary magic number");
-        let id = dictionary.id.ok_or("a trained dictionary carries an id")?;
+        let id = dictionary.id.ok_or("a trained dictionary has an id")?;
         assert_eq!(zstd::zstd_safe::get_dict_id_from_dict(&dictionary.bytes).map(|id| id.get()), Some(id), "libzstd reads the same id");
         Ok(())
     }
@@ -3495,11 +3516,21 @@ mod tests {
     }
 
     #[test]
+    fn training_refuses_samples_whose_first_three_quarters_hold_under_eight_bytes() {
+        // libzstd builds the dictionary from the first three quarters of the
+        // samples, 6 of these 8 bytes, and tests it on the rest.
+        match train(&[b'a'; 8], &[1; 8], 4096) {
+            Err(e) => assert_eq!(e.to_string(), "Src size is incorrect"),
+            Ok(dictionary) => panic!("8 samples of a byte each trained a dictionary of {} bytes", dictionary.len()),
+        }
+    }
+
+    #[test]
     fn a_frame_made_with_a_dictionary_names_it_and_expands_only_with_it() -> TestResult {
         let first = trained(40, 3, 8192)?;
         let other = trained(40, 4, 8192)?;
         let (Some(first_id), Some(other_id)) = (first.id, other.id) else {
-            return Err("trained dictionaries carry ids".into());
+            return Err("trained dictionaries have ids".into());
         };
         assert_ne!(first_id, other_id);
         let data = records(12, 5).concat();
@@ -3519,11 +3550,11 @@ mod tests {
         assert_eq!(unstreamed_with(&streamed_frame, 3, Some(&first))?, data);
 
         let raw = Dictionary::new(text(100));
-        for (given, told) in [(None, Given::Nothing), (Some(&other), Given::WithId(other_id)), (Some(&raw), Given::RawContent)] {
+        for (given, shown) in [(None, Given::Nothing), (Some(&other), Given::WithId(other_id)), (Some(&raw), Given::RawContent)] {
             for size in [1, 5, 17, frame.len()] {
-                assert_eq!(mismatch(unstreamed_with(&frame, size, given), &format!("{told:?} in pieces of {size}")), (Some(first_id), told));
+                assert_eq!(mismatch(unstreamed_with(&frame, size, given), &format!("{shown:?} in pieces of {size}")), (Some(first_id), shown));
             }
-            assert_eq!(mismatch(unpacked_with(&frame, given), &format!("{told:?} read as a file")), (Some(first_id), told));
+            assert_eq!(mismatch(unpacked_with(&frame, given), &format!("{shown:?} read as a file")), (Some(first_id), shown));
         }
 
         let plain = packed(b"no dictionary here", LEVEL_3)?;
@@ -3552,7 +3583,7 @@ mod tests {
     #[test]
     fn checks_a_dictionary_in_zstds_format_before_it_is_used() -> TestResult {
         let good = trained(40, 6, 4096)?;
-        let id = good.id.ok_or("a trained dictionary carries an id")?;
+        let id = good.id.ok_or("a trained dictionary has an id")?;
         let checked = Dictionary::checked(good.bytes.clone())?;
         assert_eq!(checked.id, Some(id));
         // The magic number and the id kept, and the entropy tables after
@@ -3571,7 +3602,7 @@ mod tests {
         assert_eq!((error.error_id.as_str(), error.category), ("ZstdDictionaryInvalid", ErrorCategory::InvalidData));
         assert_eq!(
             error.message,
-            "Cannot use the bytes given to -Dictionary as a dictionary: it begins with zstd's dictionary magic number, and libzstd refused its tables (Dictionary is corrupted)."
+            "Cannot use the bytes given to -Dictionary as a dictionary: it begins with zstd's dictionary magic number, but libzstd cannot read its tables (Dictionary is corrupted)."
         );
         Ok(())
     }
@@ -3601,8 +3632,8 @@ mod tests {
         Ok(())
     }
 
-    /// A frame built by hand from RFC 8878 whose header asks for a window
-    /// of 2^`window_log` bytes and records no content size, and whose one
+    /// A frame built by hand from RFC 8878 whose header gives a window of
+    /// 2^`window_log` bytes and records no content size, and whose one
     /// last raw block holds `data`, at most 128 KiB.
     fn raw_frame(window_log: u32, data: &[u8]) -> Vec<u8> {
         let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD, 0x00, ((window_log - 10) << 3) as u8];
@@ -3616,17 +3647,17 @@ mod tests {
     fn unstreamed_within(data: &[u8], size: usize, budget: Option<i64>) -> Result<Vec<u8>, Failure> {
         let mut expansion = Expansion::new(BufferSink::default(), None, budget)?;
         for piece in data.chunks(size.max(1)) {
-            assert!(expansion.feed(piece, &never)?, "expansion stopped without being asked to");
+            assert!(expansion.feed(piece, &never)?, "expansion stopped with no stop request");
         }
         expansion.finish().map(|sink| sink.bytes)
     }
 
     #[test]
-    fn reads_the_window_a_frame_header_asks_for() -> TestResult {
+    fn reads_the_window_in_a_frame_header() -> TestResult {
         let frame = raw_frame(23, &text(100));
         assert_eq!(unpacked(&frame)?, text(100));
         assert_eq!(frame_start(&frame[..3]), FrameStart::Needs(5), "the magic number and the descriptor come first");
-        assert_eq!(frame_start(&frame[..5]), FrameStart::Needs(6), "then the window descriptor the descriptor asks for");
+        assert_eq!(frame_start(&frame[..5]), FrameStart::Needs(6), "the window descriptor comes after them");
         match frame_start(&frame[..6]) {
             FrameStart::Header { window, memory, content } => {
                 assert_eq!(window, 1 << 23);
@@ -3678,19 +3709,19 @@ mod tests {
         let message = |failure: Failure| failed(Operation::Expand, failure, PIPED).message;
         assert_eq!(
             message(Failure::WindowTooLarge { window: 1 << 28, memory: 300, dictionary: 0, budget: None, besides: true }),
-            "Cannot expand the input: a frame in it has a window of 268435456 bytes, more than the 134217728 bytes libzstd expands without -MaxMemory; -MaxMemory of 300 bytes or more lets it, with room besides for its result, which is held in memory twice."
+            "Cannot expand the input: a frame in it has a window of 268435456 bytes, and the largest window without -MaxMemory is 134217728 bytes. To expand it, use -MaxMemory with at least 300 bytes, plus twice the size of its result."
         );
         assert_eq!(
             message(Failure::WindowTooLarge { window: 1 << 28, memory: 300, dictionary: 0, budget: Some(200), besides: false }),
-            "Cannot expand the input: a frame in it has a window of 268435456 bytes, which takes 300 bytes to expand, more than -MaxMemory of 200 bytes."
+            "Cannot expand the input: a frame in it has a window of 268435456 bytes and needs 300 bytes of memory to expand, more than -MaxMemory of 200 bytes."
         );
         assert_eq!(
             message(Failure::WindowTooLarge { window: 1 << 28, memory: 300, dictionary: 40, budget: Some(200), besides: false }),
-            "Cannot expand the input: a frame in it has a window of 268435456 bytes, which takes 300 bytes to expand, 40 of them for the dictionary, more than -MaxMemory of 200 bytes."
+            "Cannot expand the input: a frame in it has a window of 268435456 bytes and needs 300 bytes of memory to expand, 40 of them for the dictionary, more than -MaxMemory of 200 bytes."
         );
         assert_eq!(
             message(Failure::DictionaryTooLarge { needed: 300, dictionary: 40, budget: 200 }),
-            "Cannot expand the input within -MaxMemory of 200 bytes: with its dictionary, expanding needs about 300 bytes before any frame, 40 of them for the dictionary."
+            "Cannot expand the input within -MaxMemory of 200 bytes: expanding with this dictionary needs about 300 bytes before the first frame, 40 of them for the dictionary."
         );
         Ok(())
     }
@@ -3712,8 +3743,8 @@ mod tests {
         }
         let mut sink = BufferSink::default();
         assert!(!compress_stable(&data, &mut sink, LEVEL_3, None, &always)?, "a stop before the first chunk");
-        // libzstd holds back a stable input short of a block until it is
-        // told to end, and a chunk boundary can fall anywhere.
+        // libzstd keeps a stable input shorter than a block until a call
+        // ends the frame, and a chunk boundary can fall anywhere.
         let whole = [text(20_000), noise(CHUNK, 3)].concat();
         for len in [0, 3, 100_000, 200_000, CHUNK, CHUNK + 1, whole.len()] {
             for settings in [LEVEL_3, Settings { level: 3, threads: 2 }] {
@@ -3723,6 +3754,32 @@ mod tests {
                 assert_eq!(unpacked(&sink.bytes)?, &whole[..len], "{len} bytes with {} workers", settings.threads);
             }
         }
+        Ok(())
+    }
+
+    /// A stop that comes after `chunks` chunks of input.
+    fn after(chunks: usize) -> impl Fn() -> bool {
+        let calls = Cell::new(0);
+        move || {
+            calls.set(calls.get() + 1);
+            calls.get() > chunks
+        }
+    }
+
+    #[test]
+    fn a_stop_waits_for_the_workers_still_reading_the_dictionary() -> TestResult {
+        // libzstd's first job at level 3 is 8 MiB, so a worker is matching
+        // it against the dictionary when the stop comes two chunks later,
+        // and the context and its copy of the dictionary are freed.
+        let dictionary = Dictionary::new(noise(4 << 20, 23));
+        let data = noise(16 << 20, 29);
+        let settings = Settings { level: 3, threads: 4 };
+        assert!(!compress_stable(&data, BufferSink::default(), settings, Some(&dictionary), &after(10))?, "a mapped file");
+        let mut reader = &data[..];
+        assert!(!compress(&mut reader, BufferSink::default(), Some(data.len() as u64), settings, Some(&dictionary), &after(10))?, "a file read a chunk at a time");
+        let mut stream = Compression::new(settings, Some(&dictionary), None)?;
+        assert!(!stream.feed(&data, &after(10))?, "piped records");
+        drop(stream);
         Ok(())
     }
 
@@ -3758,7 +3815,7 @@ mod tests {
         let working = (1..=8).map(|workers| workers_estimate(19, size, workers, false).map(|share| share + OWN_SHARE)).collect::<io::Result<Vec<u64>>>()?;
         assert!(working.windows(2).all(|pair| pair[0] < pair[1]), "each worker adds to the estimate: {working:?}");
         let (fitted, estimate) = fit(settings, size, false, 0, None, None, PIPED)?;
-        assert_eq!((fitted.threads, estimate), (8, None), "no budget, the workers asked for");
+        assert_eq!((fitted.threads, estimate), (8, None), "no budget, all 8 workers");
         let (fitted, estimate) = fit(settings, size, false, 0, None, Some(i64::try_from(working[7])?), PIPED)?;
         assert_eq!((fitted.threads, estimate), (8, Some(working[7])));
         let (fitted, estimate) = fit(settings, size, false, 0, None, Some(i64::try_from(working[2])?), PIPED)?;
@@ -3836,7 +3893,7 @@ mod tests {
         assert!(long_distance(&compression_parameters(22, Some((64 << 20) + 1))));
         assert!(!long_distance(&compression_parameters(22, Some(64 << 20))), "a window of 2^26 bytes is enough for 64 MiB");
         assert!(!long_distance(&compression_parameters(19, None)));
-        // SAFETY: the parameters are created here, handed only to libzstd,
+        // SAFETY: the parameters are created here, passed only to libzstd,
         // and freed before the block ends.
         let unresolved = unsafe {
             let params = zstd_sys::ZSTD_createCCtxParams();
@@ -3885,7 +3942,7 @@ mod tests {
         assert_eq!(
             refused.message,
             format!(
-                "Cannot compress the input within -MaxMemory of {} bytes: at level 3 on the calling thread it needs about {budget} bytes, {} of them for its result of up to {bound} bytes, which is held in memory twice, as it is built and as the byte[] written.",
+                "Cannot compress the input within -MaxMemory of {} bytes: at level 3 on the calling thread it needs about {budget} bytes, {} of them for its result of at most {bound} bytes. Two copies of the result are in memory: the one being built and the byte[] that is returned.",
                 budget - 1,
                 2 * bound
             )
@@ -3948,7 +4005,7 @@ mod tests {
         assert_eq!((error.error_id.as_str(), error.category), ("ZstdBudgetTooSmall", ErrorCategory::LimitsExceeded));
         assert_eq!(
             error.message,
-            "Cannot expand the input within -MaxMemory of 1048576 bytes: its result of 5000 bytes, as its frames record, would be held in memory twice, as it is built and as the byte[] written, and 4000 bytes of result is the most that fits."
+            "Cannot expand the input within -MaxMemory of 1048576 bytes: its result is 5000 bytes, and the largest result that fits is 4000 bytes. Two copies of the result are in memory: the one being built and the byte[] that is returned."
         );
         Ok(())
     }
@@ -3968,7 +4025,7 @@ mod tests {
         let recorded = packed(&data, LEVEL_3)?;
         assert_eq!(unstreamed_within(&recorded, 4096, Some(room(&recorded, len)?))?, data);
         match unstreamed_within(&recorded, 4096, Some(room(&recorded, len)? - 2)) {
-            Err(Failure::ResultTooLarge { result: Some(result), limit }) => assert_eq!((result, limit.most), (len, len - 1), "refused before libzstd sees the frame"),
+            Err(Failure::ResultTooLarge { result: Some(result), limit }) => assert_eq!((result, limit.most), (len, len - 1), "refused before libzstd is given the frame"),
             other => panic!("a result one byte over the budget: {other:?}"),
         }
         let unrecorded = streamed(&data, 1000, LEVEL_3)?;
@@ -4013,7 +4070,7 @@ mod tests {
 
     /// How `expand_whole` took a record, in words, for a test's failure
     /// message.
-    fn told<S>(whole: &PsResult<Result<Whole<S>, Failure>>) -> String {
+    fn outcome<S>(whole: &PsResult<Result<Whole<S>, Failure>>) -> String {
         match whole {
             Ok(Ok(Whole::Expanded(_, total))) => format!("expanded whole, to {total} bytes"),
             Ok(Ok(Whole::Streamed(reason))) => format!("left to be streamed, {reason:?}"),
@@ -4031,7 +4088,7 @@ mod tests {
                 assert_eq!(space.len() as u64, total, "{what}: the space is as long as the frames record");
                 space
             }
-            other => panic!("{what}: expected it expanded whole, and it was {}", told(&other)),
+            other => panic!("{what}: expected it expanded whole, and it was {}", outcome(&other)),
         }
     }
 
@@ -4040,7 +4097,7 @@ mod tests {
     fn left_to_stream<S: Space>(bytes: &[u8], what: &str) -> Option<String> {
         match expand_whole::<S>(bytes, None, None, &never) {
             Ok(Ok(Whole::Streamed(reason))) => reason,
-            other => panic!("{what}: expected it left to be streamed, and it was {}", told(&other)),
+            other => panic!("{what}: expected it left to be streamed, and it was {}", outcome(&other)),
         }
     }
 
@@ -4071,11 +4128,11 @@ mod tests {
         assert_eq!(taken_whole(&named, Some(&dictionary), None, "a frame made with a dictionary"), first);
         match expand_whole::<Vec<u8>>(&named, None, None, &never) {
             Ok(Err(Failure::DictionaryMismatch { needed, given: Given::Nothing })) => assert_eq!(needed, dictionary.id),
-            other => panic!("a frame that needs a dictionary, without it: {}", told(&other)),
+            other => panic!("a frame that needs a dictionary, without it: {}", outcome(&other)),
         }
         match expand_whole::<Vec<u8>>(&frames, None, None, &always) {
             Ok(Ok(Whole::Stopped)) => {}
-            other => panic!("a stop before the first chunk: {}", told(&other)),
+            other => panic!("a stop before the first chunk: {}", outcome(&other)),
         }
         Ok(())
     }
@@ -4109,7 +4166,7 @@ mod tests {
         let data = [text(20_000), noise(300_000, 4)].concat();
         let sized = packed(&data, LEVEL_3)?;
         assert_eq!(left_to_stream::<Unmakeable>(&sized, "space that cannot be made"), Some(format!("a byte[] of {0} bytes could not be made (no room for {0} bytes)", data.len())));
-        // The record then goes where the records after it go.
+        // The record is then fed to libzstd, as the records after it are.
         assert_eq!(unstreamed(&sized, sized.len())?, data);
         Ok(())
     }
@@ -4128,29 +4185,29 @@ mod tests {
         assert_eq!(taken_whole(&wide, None, Some(i64::try_from(needed)?), "a budget that holds the result once"), data);
         match expand_whole::<Vec<u8>>(&wide, None, Some(i64::try_from(needed - 1)?), &never) {
             Ok(Err(Failure::HeldOnceTooLarge { needed: counted, result, dictionary: 0, budget })) => assert_eq!((counted, result, budget), (needed, len, i64::try_from(needed - 1)?)),
-            other => panic!("a budget a byte short: {}", told(&other)),
+            other => panic!("a budget a byte short: {}", outcome(&other)),
         }
         let dictionary = trained(300, 0, 16_384)?;
         let share = Dictionary::expansion_share(Some(&dictionary));
         match expand_whole::<Vec<u8>>(&wide, Some(&dictionary), Some(i64::try_from(needed + share - 1)?), &never) {
             Ok(Err(Failure::HeldOnceTooLarge { needed: counted, dictionary: counted_share, .. })) => assert_eq!((counted, counted_share), (needed + share, share)),
-            other => panic!("with a dictionary, a budget a byte short: {}", told(&other)),
+            other => panic!("with a dictionary, a budget a byte short: {}", outcome(&other)),
         }
         let error = failed(Operation::Expand, Failure::HeldOnceTooLarge { needed: 5000, result: 700, dictionary: 0, budget: 4999 }, PIPED);
         assert_eq!((error.error_id.as_str(), error.category), ("ZstdBudgetTooSmall", ErrorCategory::LimitsExceeded));
         assert_eq!(
             error.message,
-            "Cannot expand the input within -MaxMemory of 4999 bytes: it needs about 5000 bytes, 700 of them for its result, as its frames record, which is held in memory once, as the byte[] it is expanded into."
+            "Cannot expand the input within -MaxMemory of 4999 bytes: it needs about 5000 bytes, 700 of them for its result."
         );
         assert_eq!(
             failed(Operation::Expand, Failure::HeldOnceTooLarge { needed: 5000, result: 700, dictionary: 300, budget: 4999 }, PIPED).message,
-            "Cannot expand the input within -MaxMemory of 4999 bytes: it needs about 5000 bytes, 300 of them for the dictionary and 700 for its result, as its frames record, which is held in memory once, as the byte[] it is expanded into."
+            "Cannot expand the input within -MaxMemory of 4999 bytes: it needs about 5000 bytes, 300 of them for the dictionary and 700 for its result."
         );
         Ok(())
     }
 
     #[test]
-    fn goes_on_after_a_first_record_taken_whole() -> TestResult {
+    fn continues_after_a_first_record_expanded_whole() -> TestResult {
         let first = text(20_000);
         let second = noise(300_000, 6);
         let sized = packed(&first, LEVEL_3)?;
@@ -4199,7 +4256,7 @@ mod tests {
     fn refused_whole(bytes: &[u8], what: &str) -> String {
         match expand_whole::<Vec<u8>>(bytes, None, None, &never) {
             Ok(Err(Failure::Codec(e))) => e.to_string(),
-            other => panic!("{what}: expected it refused, and it was {}", told(&other)),
+            other => panic!("{what}: expected it refused, and it was {}", outcome(&other)),
         }
     }
 
@@ -4210,7 +4267,7 @@ mod tests {
         let text_len = u32::try_from(text_data.len())?;
         let text_frame = recording(&packed(&text_data, LEVEL_3)?, text_len + 1);
         // 2 MiB ends on a block boundary, so the frame ends with an empty
-        // block, at which libzstd does not check the size.
+        // block.
         let noise_data = noise(2 << 20, 17);
         let noise_len = u32::try_from(noise_data.len())?;
         let noise_frame = recording(&packed(&noise_data, LEVEL_3)?, noise_len + 1);
@@ -4223,18 +4280,15 @@ mod tests {
             ("that frame, then a frame", [noise_frame.clone(), world].concat(), noise_len + 1, noise_len),
         ];
         for (what, bytes, recorded, held) in &cases {
-            assert_eq!(refused_whole(bytes, what), format!("a frame records a content size of {recorded} bytes and holds {held}"), "{what}");
+            assert_eq!(refused_whole(bytes, what), format!("a frame records a content size of {recorded} bytes and contains {held}"), "{what}");
         }
-        // A chunk at a time, libzstd refuses the size itself, except at a
-        // frame that ends with an empty block.
-        assert_eq!(codec_error(unstreamed(&text_frame, CHUNK), "text a chunk at a time").to_string(), "Data corruption detected");
-        assert_eq!(
-            codec_error(unstreamed(&noise_frame, CHUNK), "an empty last block a chunk at a time").to_string(),
-            format!("a frame records a content size of {} bytes and holds {noise_len}", noise_len + 1)
-        );
+        // A chunk at a time, libzstd refuses the size itself.
+        for (what, bytes) in [("text", &text_frame), ("an empty last block", &noise_frame)] {
+            assert_eq!(codec_error(unstreamed(bytes, CHUNK), what).to_string(), "Data corruption detected", "{what}, a chunk at a time");
+        }
         let error = failed(Operation::Expand, size_mismatch(10, 5), PIPED);
         assert_eq!((error.error_id.as_str(), error.category), ("ZstdInvalidData", ErrorCategory::InvalidData));
-        assert_eq!(error.message, "Cannot expand the input: it is not valid zstd data (a frame records a content size of 10 bytes and holds 5).");
+        assert_eq!(error.message, "Cannot expand the input: it is not valid zstd data (a frame records a content size of 10 bytes and contains 5).");
         Ok(())
     }
 

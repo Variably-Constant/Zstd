@@ -3,15 +3,15 @@ title: How To Use A Dictionary
 weight: 4
 ---
 
-Train a dictionary from samples, then compress and expand with it. Source: `src/lib.rs`, `NewZstdDictionary`, `Dictionary`, `given_dictionary` and `refusal`.
+This page shows how to train a dictionary from sample files, and how to compress and expand with it. Source: `src/lib.rs`, `NewZstdDictionary`, `Dictionary`, `given_dictionary` and `refusal`.
 
-A small file compresses poorly on its own, since there is little in it for zstd to find twice. A dictionary holds what files of one kind have in common, trained from samples of them, and both sides load it: the compressor refers into it, and the expander needs the same dictionary to follow those references. [Dictionaries](Dictionaries.md) explains the format and the ids.
+zstd makes data smaller by finding parts that repeat. A small file has few repeats, so it does not become much smaller on its own. A dictionary contains the parts that many files of one kind have in common. You train it from samples of those files. `Compress-Zstd` can then refer to the dictionary, and `Expand-Zstd` needs the same dictionary to expand the result. [Dictionaries](Dictionaries.md) explains the format and the ids.
 
-The examples ran in order, in PowerShell 7.6.9 and Windows PowerShell 5.1, in an empty folder. The output shown is PowerShell 7.6's; Windows PowerShell 5.1 printed the same apart from column widths and line wrapping.
+The examples were run in order, in an empty folder, in PowerShell 7.7.1 and in Windows PowerShell 5.1. The output shown is from PowerShell 7.7. Windows PowerShell 5.1 printed the same text with different column widths and line breaks.
 
 ## Samples
 
-300 small JSON records, one per file:
+These commands make 300 small JSON files:
 
 ```powershell
 New-Item -ItemType Directory -Path .\samples | Out-Null
@@ -30,7 +30,7 @@ Get-Content .\samples\user42.json
 
 ## Train
 
-Each file `-Path` names is one sample. The dictionary is written to `-DestinationPath`, at most `-MaxSize` bytes, 112640 unless given:
+Each file in `-Path` is one sample. The dictionary is written to the file in `-DestinationPath`. `-MaxSize` sets its largest size in bytes, and the default is 112640:
 
 ```powershell
 New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\users.dict -PassThru -Verbose | Select-Object Name, Length
@@ -46,11 +46,11 @@ Name       Length
 users.dict  21971
 ```
 
-The number in the last verbose line is the dictionary's id, which every frame compressed with it records.
+The number 1027205458 in the last verbose line is the dictionary's id. Every frame compressed with this dictionary records that id.
 
 ## What it saves
 
-One record, compressed without the dictionary and with it:
+This example compresses one file without the dictionary and with it:
 
 ```powershell
 [byte[]] $one = [System.IO.File]::ReadAllBytes("$PWD\samples\user42.json")
@@ -69,7 +69,7 @@ Record Plain WithDictionary
 
 ## Files
 
-`-DictionaryPath` names the dictionary file on both cmdlets, taken exactly as written. All 300 samples, compressed without the dictionary and with it, then expanded with it:
+Both cmdlets have the parameter `-DictionaryPath` for the dictionary file. They use its name exactly as you write it. This example compresses all 300 samples without the dictionary and with it, and then expands them with it:
 
 ```powershell
 New-Item -ItemType Directory -Path .\plain, .\packed, .\unpacked | Out-Null
@@ -90,7 +90,7 @@ Files Samples Plain WithDictionary
   300   30002 29675          12241
 ```
 
-Every file came back as it was; this counts the ones that did not:
+This command counts the expanded files that are different from their originals. There are none:
 
 ```powershell
 @(Get-ChildItem .\samples | Where-Object { (Get-FileHash $_.FullName).Hash -ne (Get-FileHash ".\unpacked\$($_.Name)").Hash }).Count
@@ -100,11 +100,11 @@ Every file came back as it was; this counts the ones that did not:
 0
 ```
 
-These records were also the training samples, which flatters the dictionary. Train from a sample of your files and compress the rest.
+This example compresses the same files the dictionary was trained from, so the result is better than you can expect for other files. Train from some of your files and use the dictionary for all of them.
 
 ## Bytes
 
-`-Dictionary` takes the dictionary as a `byte[]`, with files or with `-InputObject`:
+`-Dictionary` accepts the dictionary as a `byte[]`. You can use it with files and with `-InputObject`:
 
 ```powershell
 [byte[]] $dictionary = [System.IO.File]::ReadAllBytes("$PWD\users.dict")
@@ -118,7 +118,7 @@ $packed = Compress-Zstd -InputObject $one -Dictionary $dictionary
 
 ## A missing or wrong dictionary
 
-A frame compressed with a dictionary names it in its header. Expanding it without that dictionary gets `ZstdDictionaryMismatch`, naming the id the frame needs:
+A frame that was compressed with a dictionary records the dictionary's id. If you expand it without that dictionary, the cmdlet writes the error `ZstdDictionaryMismatch`. The message gives the id that the frame needs:
 
 ```powershell
 Expand-Zstd -InputObject $packed -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -131,7 +131,7 @@ ZstdDictionaryMismatch,Pwrs.Modules.Zstd.ExpandZstdCommand
 Cannot expand the input: a frame in it needs dictionary 1027205458, and no dictionary was given.
 ```
 
-With another dictionary, trained here from the same samples with a smaller `-MaxSize`, the message names both:
+This example uses a different dictionary, trained from the same samples with a smaller `-MaxSize`. The message gives both ids:
 
 ```powershell
 New-ZstdDictionary -Path .\samples\*.json -DestinationPath .\small.dict -MaxSize 4096 -PassThru | Select-Object Name, Length
@@ -148,7 +148,7 @@ Cannot expand the input: a frame in it needs dictionary 1027205458, and dictiona
 
 ## Any file as a raw content dictionary
 
-Bytes that do not begin with zstd's dictionary magic number are used as raw content: text the compressor may refer back into, as if it came just before the data. Raw content carries no id, so frames made with it name no dictionary:
+You can use any file as a dictionary. If its bytes do not begin with the number that marks a zstd dictionary, they are used as raw content. `Compress-Zstd` can then refer to those bytes as if they came just before the data. Raw content has no id, so a frame made with it does not record one:
 
 ```powershell
 [byte[]] $raw = [System.IO.File]::ReadAllBytes("$PWD\samples\user1.json")
@@ -164,7 +164,7 @@ $packedRaw.Length
 
 ## Samples piped to New-ZstdDictionary
 
-Files piped from `Get-ChildItem` bind to `-LiteralPath`, as they do on the other cmdlets:
+You can pipe sample files from `Get-ChildItem`, as you can with the other two cmdlets:
 
 ```powershell
 Get-ChildItem .\samples -Filter *.json | New-ZstdDictionary -DestinationPath .\piped.dict -PassThru | Select-Object Name, Length
@@ -178,7 +178,7 @@ piped.dict  21971
 
 ## When training or loading fails
 
-libzstd's trainer needs at least 7 samples and 8 bytes of them in all. Fewer is `ZstdDictionaryTrainingFailed`, with libzstd's reason, and no file is written:
+libzstd builds the dictionary from the first three quarters of the samples and tests it on the rest. It needs at least 7 samples, with 8 bytes or more in those first three quarters. With less than that, the cmdlet writes the error `ZstdDictionaryTrainingFailed` and no file. The message contains libzstd's reason:
 
 ```powershell
 New-ZstdDictionary -Path .\samples\user1.json, .\samples\user2.json -DestinationPath .\few.dict -ErrorVariable failed -ErrorAction SilentlyContinue
@@ -189,11 +189,11 @@ Test-Path .\few.dict
 
 ```text
 ZstdDictionaryTrainingFailed,Pwrs.Modules.Zstd.NewZstdDictionaryCommand
-Cannot train a dictionary from 2 samples of 188 bytes in all: libzstd reported 'Src size is incorrect'. Its trainer needs at least 7 samples and 8 bytes of them in all, and refuses 4294967295 bytes or more in all.
+Cannot train a dictionary from 2 samples of 188 bytes in all: libzstd reported 'Src size is incorrect'. Its trainer needs at least 7 samples, with 8 bytes or more in the first three quarters of them, and refuses 4294967295 bytes or more in all.
 False
 ```
 
-A dictionary in zstd's format is loaded, and libzstd reads its tables, before any input is read. Here the tables of a copy of `users.dict` are overwritten:
+A dictionary in zstd's format contains tables. libzstd reads them before the cmdlet reads any input. This example overwrites the tables in a copy of `users.dict`:
 
 ```powershell
 [byte[]] $broken = $dictionary.Clone()
@@ -206,12 +206,12 @@ $failed.Exception.Message
 
 ```text
 ZstdDictionaryInvalid,Pwrs.Modules.Zstd.CompressZstdCommand
-Cannot use 'C:\Temp\zstd-docs\broken.dict' as a dictionary: it begins with zstd's dictionary magic number, and libzstd refused its tables (Dictionary is corrupted).
+Cannot use 'C:\Temp\zstd-docs\broken.dict' as a dictionary: it begins with zstd's dictionary magic number, but libzstd cannot read its tables (Dictionary is corrupted).
 ```
 
-The command then does nothing more: on files, nothing is read or written.
+The command does nothing after this error. With files, it reads no input file and writes no output file.
 
-`-Dictionary` and `-DictionaryPath` belong to different parameter sets, so PowerShell's binder refuses the two together before the cmdlet runs:
+You can use `-Dictionary` or `-DictionaryPath`, but not both in one command. PowerShell reports this before the cmdlet runs:
 
 ```powershell
 try {
@@ -225,4 +225,4 @@ try {
 AmbiguousParameterSet,Pwrs.Modules.Zstd.CompressZstdCommand
 ```
 
-The parameters are in the [New-ZstdDictionary](New-ZstdDictionary.md), [Compress-Zstd](Compress-Zstd.md) and [Expand-Zstd](Expand-Zstd.md) references.
+The [New-ZstdDictionary](New-ZstdDictionary.md), [Compress-Zstd](Compress-Zstd.md) and [Expand-Zstd](Expand-Zstd.md) references describe every parameter.

@@ -3,73 +3,117 @@ title: Error Reference
 weight: 4
 ---
 
-Every error id the module raises. Source: `src/lib.rs`, the functions that build error records: `failed`, `budget_too_small`, `unestimated`, `empty_input`, `open_input`, `input_error`, `output_error`, `provider_path`, `matched_files`, `named_default`, `destination`, `check_destination`, `write_through_temporary`, `write_mapped_through_temporary`, `dictionary_refused`, `dictionary_from_file`, `dictionary_from_bytes`, `training_failed`, `Samples::append`, `no_input`, `not_bytes` and `Settings::from_parameters`.
+This page lists every error that the module can write. Source: `src/lib.rs`, the functions that build error records: `failed`, `budget_too_small`, `unestimated`, `empty_input`, `open_input`, `input_error`, `output_error`, `provider_path`, `matched_files`, `named_default`, `destination`, `check_destination`, `write_through_temporary`, `write_mapped_through_temporary`, `dictionary_refused`, `dictionary_from_file`, `dictionary_from_bytes`, `training_failed`, `Samples::append`, `no_input`, `not_bytes` and `Settings::from_parameters`.
 
-The id is the first part of the error record's `FullyQualifiedErrorId`; the second part names the cmdlet's class, as in `ZstdInvalidData,Pwrs.Modules.Zstd.ExpandZstdCommand`. A record about a file carries the file's path as its target; a record about bytes on the pipeline carries none. [How To Handle Errors](How-To-Handle-Errors.md) shows how to collect and act on them.
+The error id is the first part of `FullyQualifiedErrorId`. The second part is the name of the cmdlet's class, as in `ZstdInvalidData,Pwrs.Modules.Zstd.ExpandZstdCommand`. For an error about a file, `TargetObject` is the path of the file. For an error about bytes, it is empty. [How To Handle Errors](How-To-Handle-Errors.md) shows how a script can handle errors.
 
-Every error is non-terminating, reported for one file or for the pipeline's bytes while the command goes on, except `ZstdInputNotBytes`, which ends the command. A dictionary that cannot be loaded is reported once, before any input is read, and the command then does nothing more.
+Nearly all of these errors are non-terminating: the cmdlet writes the error, and the command continues. Only `ZstdInputNotBytes` ends the command. If a dictionary cannot be loaded, the cmdlet writes one error before it reads any input, and then does nothing more.
 
 ## Error ids
 
-| Id | Category | Cmdlets | Raised when |
+| Id | Category | Cmdlets | When |
 |---|---|---|---|
-| `ZstdInputNotFound` | ObjectNotFound | all three | A `-Path` value names nothing or its wildcards match nothing, or a `-LiteralPath` or `-DictionaryPath` value names nothing. |
-| `ZstdInputIsDirectory` | InvalidArgument | all three | `-Path`, `-LiteralPath` or `-DictionaryPath` names a directory. |
-| `ZstdReadFailed` | ReadError, or the category of the I/O error, such as PermissionDenied | all three | An input cannot be opened or read, or a file ends before the length it had when it was opened. |
-| `ZstdPathNotResolved` | InvalidArgument | all three | A path does not resolve in the session, such as one on a drive the session lacks, or a `-LiteralPath`, `-DestinationPath` or `-DictionaryPath` value does not resolve to exactly one path. |
-| `ZstdDestinationExists` | ResourceExists | all three | The destination file exists and `-Force` was not given. |
-| `ZstdDestinationIsDirectory` | InvalidArgument | all three | The destination is a directory: a folder already named `name.zst`, or `name` when expanding, where a file goes, or a folder given to `New-ZstdDictionary` as `-DestinationPath`. |
-| `ZstdDestinationReused` | InvalidOperation | `Compress-Zstd`, `Expand-Zstd` | A second input of one command would go to the one file `-DestinationPath` names. |
-| `ZstdNoDestination` | InvalidArgument | `Expand-Zstd` | A file whose name does not end in `.zst` has no default name, and `-DestinationPath` is missing or names a folder. |
-| `ZstdWriteFailed` | WriteError, or the category of the I/O error | all three | The output cannot be created, written or renamed into place. |
-| `ZstdInvalidData` | InvalidData | `Expand-Zstd` | The input is empty, ends inside a frame, holds bytes after a frame that do not begin another, fails a frame's checksum, has a frame whose header records a content size other than what it holds, is otherwise not zstd data, or is in a format from before zstd 1.0, whose decoders the module leaves out. |
-| `ZstdDictionaryMismatch` | InvalidArgument | `Expand-Zstd` | A frame's header names a dictionary other than the one given, or names one when none was given. |
-| `ZstdDictionaryInvalid` | InvalidData | `Compress-Zstd`, `Expand-Zstd` | The dictionary given begins with zstd's dictionary magic number, and libzstd refuses its tables. |
-| `ZstdCompressFailed` | InvalidOperation | `Compress-Zstd` | libzstd refuses a setting or fails while compressing, or its memory cannot be estimated. |
-| `ZstdWindowTooLarge` | LimitsExceeded | `Expand-Zstd` | A frame expanded a chunk at a time asks for a window that does not fit: one over 128 MiB, libzstd's own limit, without `-MaxMemory`, or one that takes more to expand than `-MaxMemory`. It is refused before libzstd sees it, unless its file can be written in place, which takes a frame of any window: every frame in the file records its content size, and with `-MaxMemory` the page tables of the two files' maps fit. Bytes are not checked this way when every frame in their first record records its content size: that record is expanded straight into the `byte[]` written, which takes a frame of any window. |
-| `ZstdBudgetTooSmall` | LimitsExceeded | `Compress-Zstd`, `Expand-Zstd` | `-MaxMemory` is too small: compressing on the calling thread, or with one worker thread, does not fit it; with a dictionary, expanding does not fit it before any frame; or, on bytes, the result does not fit what the rest leaves: counted once, as its frames record it, when every frame in the first record records its content size and the record is expanded straight into the `byte[]` written, and otherwise counted twice, as a frame's header records its size or as the result grows. |
-| `ZstdDictionaryTrainingFailed` | InvalidOperation | `New-ZstdDictionary` | libzstd's trainer refuses the samples or the size, such as fewer than 7 samples. |
-| `ZstdNoInput` | InvalidArgument | `Compress-Zstd`, `Expand-Zstd` | No bytes arrived where they were expected: a `$null` record, or the `InputObject` set chosen with no `-InputObject` given, as for `-Dictionary` alone. The records around a `$null` go on as if it had not been sent. |
-| `ZstdInputNotBytes` | InvalidType | `Compress-Zstd`, `Expand-Zstd` | A record's bytes cannot be read as a `byte[]`. PowerShell's binder makes every record a `byte[]` or refuses it before the cmdlet sees it, so this is not expected. |
-| `ZstdOutOfMemory` | ResourceUnavailable | all three | Memory for the bytes, the output, a sample or a dictionary cannot be allocated. |
-| `ZstdThreadsInvalid` | InvalidArgument | `Compress-Zstd` | `-Threads` is not a thread count. The parameter's range, 0 to 256, refuses such values first. |
+| `ZstdInputNotFound` | ObjectNotFound | All three | There is no file with the name in `-Path`, `-LiteralPath` or `-DictionaryPath`, or no file matches the wildcards in `-Path`. |
+| `ZstdInputIsDirectory` | InvalidArgument | All three | `-Path`, `-LiteralPath` or `-DictionaryPath` is the name of a folder. |
+| `ZstdReadFailed` | ReadError, or the category of the I/O error, such as PermissionDenied | All three | An input cannot be opened or read, or a file became shorter after it was opened. |
+| `ZstdPathNotResolved` | InvalidArgument | All three | PowerShell cannot resolve a path, for example because there is no such drive. Another cause is a value of `-LiteralPath`, `-DestinationPath` or `-DictionaryPath` that does not resolve to exactly one path. |
+| `ZstdDestinationExists` | ResourceExists | All three | The destination file exists and `-Force` was not used. |
+| `ZstdDestinationIsDirectory` | InvalidArgument | All three | A folder has the name of the output file. For `New-ZstdDictionary`, this includes a `-DestinationPath` that is a folder. |
+| `ZstdDestinationReused` | InvalidOperation | `Compress-Zstd`, `Expand-Zstd` | `-DestinationPath` is the name of one file, and an earlier input of the command already uses it. |
+| `ZstdNoDestination` | InvalidArgument | `Expand-Zstd` | The name of the input does not end in `.zst`, so the output has no default name. `-DestinationPath` is missing or is a folder. |
+| `ZstdWriteFailed` | WriteError, or the category of the I/O error | All three | The output cannot be created, written or renamed. |
+| `ZstdInvalidData` | InvalidData | `Expand-Zstd` | The input is empty, ends inside a frame, or is not zstd data. A checksum that does not match gives this error too, and so does a frame that records a content size that is not the size of its content. Data in a format from before zstd 1.0 is also not accepted. |
+| `ZstdDictionaryMismatch` | InvalidArgument | `Expand-Zstd` | A frame records the id of a dictionary, and a different dictionary or none was given. |
+| `ZstdDictionaryInvalid` | InvalidData | `Compress-Zstd`, `Expand-Zstd` | The dictionary begins with the magic number of zstd's dictionary format, but libzstd cannot read its tables. |
+| `ZstdCompressFailed` | InvalidOperation | `Compress-Zstd` | libzstd reports an error, or the memory that it needs cannot be estimated. |
+| `ZstdWindowTooLarge` | LimitsExceeded | `Expand-Zstd` | The window of a frame is over 128 MiB without `-MaxMemory`, or does not fit `-MaxMemory`. A file with such a frame is written in place when that is possible, and there is then no error. There is also no error for a first `byte[]` in which every frame records its content size, because no window is needed for it. |
+| `ZstdBudgetTooSmall` | LimitsExceeded | `Compress-Zstd`, `Expand-Zstd` | `-MaxMemory` is too small. For `Compress-Zstd`, the calling thread or one worker thread does not fit. For `Expand-Zstd`, the dictionary does not fit. For bytes, the result does not fit. |
+| `ZstdDictionaryTrainingFailed` | InvalidOperation | `New-ZstdDictionary` | libzstd cannot train a dictionary from the samples. For example, there are fewer than 7 samples, or fewer than 8 bytes in the first three quarters of them. |
+| `ZstdNoInput` | InvalidArgument | `Compress-Zstd`, `Expand-Zstd` | An input object is `$null`, or there is no input, such as in a command with only `-Dictionary`. The cmdlet still uses the other objects in the pipeline. |
+| `ZstdInputNotBytes` | InvalidType | `Compress-Zstd`, `Expand-Zstd` | The bytes of an input object cannot be read. PowerShell passes only `byte[]` objects to the cmdlet, so this error is not expected. |
+| `ZstdOutOfMemory` | ResourceUnavailable | All three | There is not enough memory for the input, the output, a sample or a dictionary. |
+| `ZstdThreadsInvalid` | InvalidArgument | `Compress-Zstd` | `-Threads` is not a number of threads. PowerShell accepts only 0 to 256, so this error is not expected. |
+
+## Exception types
+
+Each category has one .NET exception type. A `catch` block can name that type, as [How To Handle Errors](How-To-Handle-Errors.md#catching-an-error-by-its-type) shows:
+
+| Category | Exception |
+|---|---|
+| ObjectNotFound | `System.Management.Automation.ItemNotFoundException` |
+| PermissionDenied | `System.UnauthorizedAccessException` |
+| ResourceExists, ReadError, WriteError | `System.IO.IOException` |
+| InvalidData | `System.IO.InvalidDataException` |
+| ResourceUnavailable | `System.OutOfMemoryException` |
+| InvalidArgument, InvalidType | `System.ArgumentException` |
+| InvalidOperation, LimitsExceeded | `System.InvalidOperationException` |
 
 ## Error messages
 
-Each message names the path involved, or "the input" and "the output" for bytes on the pipeline. Text in angle brackets is filled in; libzstd's reasons are its own words, such as `Restored data doesn't match checksum`.
+A message about a file contains its path. A message about bytes contains `the input` or `the output` instead. The parts in angle brackets, such as `<path>` and `<n>`, are different in each message. A reason from libzstd is libzstd's own text, such as `Restored data doesn't match checksum`.
 
 | Id | Message |
 |---|---|
 | `ZstdInputNotFound` | `Cannot find '<path>'.` |
-| `ZstdInputIsDirectory` | `'<path>' is a directory, and <parameter> takes a file.`, where the parameter is the one that named it: `-Path`, `-LiteralPath` or `-DictionaryPath`. |
+| `ZstdInputIsDirectory` | `'<path>' is a directory, and <parameter> takes a file.` |
 | `ZstdReadFailed` | `Cannot read '<path>': <reason>` |
-| `ZstdPathNotResolved` | `Cannot resolve '<path>': <reason>`, or `'<path>' resolves to <n> paths, and one file is needed.` |
+| `ZstdPathNotResolved` | `Cannot resolve '<path>': <reason>` |
+| `ZstdPathNotResolved` | `'<path>' resolves to <n> paths, and one file is needed.` |
 | `ZstdDestinationExists` | `'<path>' already exists. Use -Force to replace it.` |
 | `ZstdDestinationIsDirectory` | `'<path>' is a directory, and -DestinationPath takes a file.` |
-| `ZstdDestinationReused` | `-DestinationPath '<path>' is one file, and an earlier input of this command took it, so '<input>' was not written.` |
+| `ZstdDestinationReused` | `No output was written for '<input>': -DestinationPath '<path>' is one file, and an earlier input of this command already uses it.` |
 | `ZstdNoDestination` | `'<path>' does not end in .zst, so it has no default destination. Name one with -DestinationPath.` |
-| `ZstdWriteFailed` | `Cannot write '<path>': <reason>`, or `'<path>' does not name a file.` |
-| `ZstdInvalidData` | `Cannot expand '<path>': it is not valid zstd data (<libzstd's reason>).`, or `Cannot expand '<path>': it is empty, and zstd data holds at least one frame.` A frame whose header records more than it holds gives the reason `a frame records a content size of <n> bytes and holds <n>` when it is expanded into its `byte[]` or written in place; a chunk at a time it gives libzstd's `Data corruption detected`, or that reason where libzstd does not check the size, at a frame that ends with an empty block. A frame that holds more than it records gives libzstd's `Destination buffer is too small` when it is expanded into its `byte[]` or written in place, and a chunk at a time `Destination buffer is too small` or `Data corruption detected`. |
-| `ZstdDictionaryMismatch` | `Cannot expand '<path>': a frame in it needs dictionary <id>, and <what was given>.`, where what was given is `no dictionary was given`, `dictionary <id> was given`, or `the dictionary given is raw content, which carries no id`. When the frame's header cannot be read back for its id, `needs another dictionary` stands in for `needs dictionary <id>`. |
-| `ZstdDictionaryInvalid` | `Cannot use '<path>' as a dictionary: it begins with zstd's dictionary magic number, and libzstd refused its tables (<libzstd's reason>).`, or the same beginning `Cannot use the bytes given to -Dictionary as a dictionary:` |
-| `ZstdCompressFailed` | `Cannot compress '<path>': libzstd reported <reason>`, or `Cannot estimate the memory compressing '<path>' takes: <reason>` |
-| `ZstdWindowTooLarge` | `Cannot expand '<path>': a frame in it has a window of <n> bytes, more than the 134217728 bytes libzstd expands without -MaxMemory; -MaxMemory of <n> bytes or more lets it.`, on bytes whose frame records no content size ending `, with room besides for its result, which is held in memory twice.`; or `Cannot expand '<path>': a frame in it has a window of <n> bytes, which takes <n> bytes to expand, more than -MaxMemory of <n> bytes.`; or `Cannot expand '<path>': a frame in it has a window of <n> bytes, more than libzstd expands at all.` With a dictionary, `, <n> of them for the dictionary` follows the bytes it takes. |
-| `ZstdBudgetTooSmall` | `Cannot compress '<path>' within -MaxMemory of <n> bytes: at level <n> on the calling thread it needs about <n> bytes.`, or `with one worker thread`, followed with a dictionary by `, <n> of them for the dictionary`, and on bytes by `, <n> of them for its result of up to <n> bytes, which is held in memory twice, as it is built and as the byte[] written`; `Cannot expand '<path>' within -MaxMemory of <n> bytes: with its dictionary, expanding needs about <n> bytes before any frame, <n> of them for the dictionary.`; `Cannot expand the input within -MaxMemory of <n> bytes: it needs about <n> bytes, <n> of them for its result, as its frames record, which is held in memory once, as the byte[] it is expanded into.`, with a dictionary `<n> of them for the dictionary and <n> for its result`; `Cannot expand the input within -MaxMemory of <n> bytes: its result of <n> bytes, as its frames record, would be held in memory twice, as it is built and as the byte[] written, and <n> bytes of result is the most that fits.`; or `Cannot <compress or expand> the input within -MaxMemory of <n> bytes: its result is held in memory twice, as it is built and as the byte[] written, and it outgrew <n> bytes, the most that fits.` |
-| `ZstdDictionaryTrainingFailed` | `Cannot train a dictionary from <n> samples of <n> bytes in all: libzstd reported '<reason>'. Its trainer needs at least 7 samples and 8 bytes of them in all, and refuses 4294967295 bytes or more in all.`, or `-MaxSize <n> is not a size in bytes: <reason>`, which the parameter's range refuses first |
+| `ZstdWriteFailed` | `Cannot write '<path>': <reason>` |
+| `ZstdWriteFailed` | `'<path>' does not name a file.` |
+| `ZstdInvalidData` | `Cannot expand '<path>': it is not valid zstd data (<reason>).` |
+| `ZstdInvalidData` | `Cannot expand '<path>': it is empty, and zstd data contains at least one frame.` |
+| `ZstdDictionaryMismatch` | `Cannot expand '<path>': a frame in it needs dictionary <id>, and no dictionary was given.` |
+| `ZstdDictionaryMismatch` | `Cannot expand '<path>': a frame in it needs dictionary <id>, and dictionary <id> was given.` |
+| `ZstdDictionaryMismatch` | `Cannot expand '<path>': a frame in it needs dictionary <id>, and the dictionary given is raw content, which has no id.` |
+| `ZstdDictionaryInvalid` | `Cannot use '<path>' as a dictionary: it begins with zstd's dictionary magic number, but libzstd cannot read its tables (<reason>).` |
+| `ZstdDictionaryInvalid` | `Cannot use the bytes given to -Dictionary as a dictionary: it begins with zstd's dictionary magic number, but libzstd cannot read its tables (<reason>).` |
+| `ZstdCompressFailed` | `Cannot compress '<path>': libzstd reported <reason>` |
+| `ZstdCompressFailed` | `Cannot estimate the memory compressing '<path>' takes: <reason>` |
+| `ZstdWindowTooLarge` | `Cannot expand '<path>': a frame in it has a window of <n> bytes, and the largest window without -MaxMemory is 134217728 bytes. To expand it, use -MaxMemory with at least <n> bytes.` |
+| `ZstdWindowTooLarge` | `Cannot expand '<path>': a frame in it has a window of <n> bytes and needs <n> bytes of memory to expand, more than -MaxMemory of <n> bytes.` |
+| `ZstdWindowTooLarge` | `Cannot expand '<path>': a frame in it has a window of <n> bytes, more than libzstd can expand.` |
+| `ZstdBudgetTooSmall` | `Cannot compress '<path>' within -MaxMemory of <n> bytes: at level <n> on the calling thread it needs about <n> bytes.` |
+| `ZstdBudgetTooSmall` | `Cannot compress '<path>' within -MaxMemory of <n> bytes: at level <n> with one worker thread it needs about <n> bytes.` |
+| `ZstdBudgetTooSmall` | `Cannot expand '<path>' within -MaxMemory of <n> bytes: expanding with this dictionary needs about <n> bytes before the first frame, <n> of them for the dictionary.` |
+| `ZstdBudgetTooSmall` | `Cannot expand the input within -MaxMemory of <n> bytes: it needs about <n> bytes, <n> of them for its result.` |
+| `ZstdBudgetTooSmall` | `Cannot expand the input within -MaxMemory of <n> bytes: its result is <n> bytes, and the largest result that fits is <n> bytes. Two copies of the result are in memory: the one being built and the byte[] that is returned.` |
+| `ZstdBudgetTooSmall` | `Cannot <compress or expand> the input within -MaxMemory of <n> bytes: its result is larger than <n> bytes, the largest that fits. Two copies of the result are in memory: the one being built and the byte[] that is returned.` |
+| `ZstdDictionaryTrainingFailed` | `Cannot train a dictionary from <n> samples of <n> bytes in all: libzstd reported '<reason>'. Its trainer needs at least 7 samples, with 8 bytes or more in the first three quarters of them, and refuses 4294967295 bytes or more in all.` |
+| `ZstdDictionaryTrainingFailed` | `-MaxSize <n> is not a size in bytes: <reason>` |
 | `ZstdNoInput` | `No bytes were given: -InputObject takes a byte[], from the pipeline or by name.` |
-| `ZstdInputNotBytes` | `-InputObject takes a byte[], and this record reached it as a <type>.`, or `Cannot read this byte[]: <reason>` |
-| `ZstdOutOfMemory` | `Cannot hold <what> in memory: <reason>`, or `Cannot load <what> as a dictionary: <reason>` |
+| `ZstdInputNotBytes` | `-InputObject takes a byte[], and this input is a <type>.` |
+| `ZstdInputNotBytes` | `-InputObject takes a byte[], and the type of this input could not be read: <reason>` |
+| `ZstdInputNotBytes` | `Cannot read this byte[]: <reason>` |
+| `ZstdOutOfMemory` | `Cannot hold <what> in memory: <reason>` |
+| `ZstdOutOfMemory` | `Cannot load <what> as a dictionary: <reason>` |
 | `ZstdThreadsInvalid` | `-Threads <n> is not a thread count: <reason>` |
 
-When the temporary file of a failed write cannot be removed either, the record's message goes on to name it: ` The partial output '<path>' could not be removed: <reason>`.
+Some messages can contain more text:
+
+- With a dictionary, the messages of `ZstdWindowTooLarge` and `ZstdBudgetTooSmall` also give the number of bytes for the dictionary.
+- When `Compress-Zstd` compresses a single `byte[]`, the message of `ZstdBudgetTooSmall` also gives the number of bytes for the result, and explains that two copies of it are in memory.
+- When the size of the result is not known, the first message of `ZstdWindowTooLarge` ends with `, plus twice the size of its result.`
+- When the id in a frame cannot be read, the message of `ZstdDictionaryMismatch` contains `needs another dictionary` instead of the id.
+- When the output cannot be written and the temporary file cannot be removed, the message also gives the path of that file: `The partial output '<path>' could not be removed: <reason>`.
+
+A frame can record a content size that is not the size of its content. The reason in the message then depends on how the frame is expanded:
+
+- If the recorded size is too large, and the frame is expanded straight into a `byte[]` or written in place, the reason is `a frame records a content size of <n> bytes and contains <n>`.
+- If the recorded size is too large, and the frame is expanded one mebibyte at a time, the reason is libzstd's `Data corruption detected`.
+- If the recorded size is too small, the reason is libzstd's `Destination buffer is too small` or `Data corruption detected`.
 
 ## Errors that come from PowerShell
 
-Some arguments never reach the cmdlet. PowerShell's parameter binder checks them first, and its records carry its own ids:
+PowerShell checks the arguments before the cmdlet runs. An error from these checks has one of PowerShell's own ids:
 
 | Id | When |
 |---|---|
-| `AmbiguousParameterSet` | Parameters from different parameter sets together, such as `-InputObject` with `-DestinationPath`, or `-Dictionary` with `-DictionaryPath`. The command does not run. |
-| `InputObjectNotBound` | A pipeline record that cannot be made a `byte[]`, such as text or a number over 255. The command goes on with the next record. |
-| `MissingMandatoryParameter` | No input at all where the default `Path` set is chosen, such as the cmdlet run with no parameters, in a host that cannot ask for `-Path`. The command does not run. |
-| `ParameterArgumentValidationError` | A value outside a parameter's range, such as `-Level 23`, `-Threads 257` or `-MaxMemory` below 1MB. The command does not run. |
+| `AmbiguousParameterSet` | Two parameters cannot be used together, such as `-InputObject` with `-DestinationPath`, or `-Dictionary` with `-DictionaryPath`. The command does not run. |
+| `InputObjectNotBound` | PowerShell cannot convert an object in the pipeline to a `byte[]`, such as text or a number over 255. The command continues with the next object. |
+| `MissingMandatoryParameter` | The cmdlet was started without any input, in a host that cannot prompt for `-Path`. The command does not run. |
+| `ParameterArgumentValidationError` | A value is outside the range of its parameter, such as `-Level 23`, `-Threads 257` or a `-MaxMemory` under 1MB, or a path is empty. The command does not run. |

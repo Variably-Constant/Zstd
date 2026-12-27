@@ -3,31 +3,46 @@ title: Building From Source
 weight: 1
 ---
 
-From a checkout of the repository to a module folder that imports in PowerShell 7 and in Windows PowerShell 5.1. Installing from the PowerShell Gallery, as [Getting Started](Getting-Started.md) does, needs none of this. Source: `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `src/lib.rs`.
+This page shows how to build the module from its source. You do not need this to use the module, because [Getting Started](Getting-Started.md) installs it from the PowerShell Gallery. Source: `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `src/lib.rs`.
 
 ## What the build needs
 
-- Windows x64 or Arm64. A build makes the native library for the machine it runs on, `win-x64` or `win-arm64`. The module has been built and its suite run on x64, as [Tested Platforms](Tested-Platforms.md) reports, and on Arm64 by the repository's CI; the package joins the two module folders with `cargo pwrs merge`.
-- Rust 1.98 or later with the MSVC toolchain. `Cargo.toml` declares `rust-version = "1.98"`, so Cargo refuses to build the crate, which is written in Rust's 2024 edition, with an older Rust.
-- [PoWerRuSt](https://crates.io/crates/PoWerRuSt) 1.0.0 from crates.io, which `Cargo.toml` names and `Cargo.lock` pins, and cargo-pwrs 1.0.0, the tool of the same release, which `cargo install cargo-pwrs --version 1.0.0 --locked` installs. PWRS's [Getting Started](https://variably-constant.github.io/PWRS/docs/tutorials/getting-started/) lists what cargo-pwrs needs beside Rust.
-- On x64, LLVM's `clang-cl` on `PATH`, which `.cargo/config.toml` names as the C compiler of libzstd. The Arm64 build uses the toolchain's own C compiler.
+- Windows on an x64 or Arm64 processor. A build makes the native library for the computer it runs on, `win-x64` or `win-arm64`. The package on the PowerShell Gallery contains both, joined with `cargo pwrs merge`.
+- Rust 1.101.0 with the MSVC toolchain. `rust-toolchain.toml` names this version, and rustup installs it the first time you run a command in the repository. Your default Rust version does not change. Cargo does not build the crate with an older Rust, because `Cargo.toml` contains `rust-version = "1.101"`.
+- [PoWerRuSt](https://crates.io/crates/PoWerRuSt) 1.2.0 and its build tool, cargo-pwrs 1.2.0. Cargo downloads PoWerRuSt, and the first command below installs cargo-pwrs. PWRS's [Getting Started](https://variably-constant.github.io/PWRS/docs/tutorials/getting-started/) page lists what else cargo-pwrs needs.
+- On x64, LLVM's `clang-cl` on `PATH`, which compiles libzstd. On Arm64, the build uses the C compiler of the MSVC toolchain.
 
 ## Build
 
-From the repository's root:
+Run these commands in the root folder of the repository:
 
 ```text
-cargo install cargo-pwrs --version 1.0.0 --locked
+cargo install cargo-pwrs --version 1.2.0 --locked
 cargo pwrs build --release
 ```
 
-The module folder is `target\pwrs\Zstd`, under `CARGO_TARGET_DIR` when that is set. Beside the manifest, `Zstd.psd1`, and `Zstd.psm1`, it holds the managed assemblies for PowerShell 7 under `net10.0` and for Windows PowerShell 5.1 under `netstandard2.0`, each with the cmdlets' help; the native library under `runtimes\win-x64\native` or `runtimes\win-arm64\native`; and two `THIRD-PARTY-NOTICES.txt` files, one at its root for the assemblies PWRS compiles, and one beside the native library's folder with the license and license files of each crate compiled into it.
+The module is written to `target\pwrs\Zstd`. If the variable `CARGO_TARGET_DIR` is set, the module is written under that folder instead of `target`. The module folder contains:
 
-`.cargo/config.toml` makes every x64 build of the repository the x86-64 baseline, and links the C runtime into the native library on x64 and Arm64 alike, so the module needs no Visual C++ Redistributable. It names `clang-cl` as the C compiler of libzstd, with `-fgnuc-version`: under that flag clang-cl defines `__GNUC__`, and libzstd compiles its BMI2 code paths beside the baseline ones and picks them at run time on a CPU that has BMI2, while the library stays the x86-64 baseline. `cl.exe` compiles no BMI2 path. A `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` variable replaces the file's rustc flags, and a `CC_x86_64_pc_windows_msvc` or `CFLAGS_x86_64_pc_windows_msvc` variable replaces its compiler or its flag, so a build leaves them unset. The zstd crate compiles libzstd 1.5.7 with its worker threads and its dictionary trainer, and without its decoders for the formats from before zstd 1.0.
+- `Zstd.psd1` and `Zstd.psm1`, which are the module manifest and the script that loads the module.
+- The folder `net10.0` for PowerShell 7 and the folder `netstandard2.0` for Windows PowerShell 5.1. Each contains the .NET assemblies and the help of the cmdlets.
+- The native library, in `runtimes\win-x64\native` or `runtimes\win-arm64\native`.
+- Two files named `THIRD-PARTY-NOTICES.txt`. The one in the module folder is for the .NET assemblies. The one in `runtimes\win-x64` or `runtimes\win-arm64` contains the licenses of the Rust crates in the native library.
 
-`cargo pwrs test --release` runs the Rust unit tests, builds the module, and runs `tests/Zstd.Tests.ps1` in both hosts; see [How To Run The Tests](How-To-Run-The-Tests.md).
+`.cargo/config.toml` sets these options for every build:
+
+- The x64 library is built for every x86-64 processor.
+- The C runtime is part of the native library, on x64 and on Arm64. The module therefore does not need the Visual C++ Redistributable.
+- `clang-cl` compiles libzstd on x64, with the option `-fgnuc-version`. The library then also contains faster code for processors that have the BMI2 instructions, and libzstd uses it when the processor has them. MSVC's `cl.exe` does not compile that code.
+
+Do not set the variables `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CC_x86_64_pc_windows_msvc` or `CFLAGS_x86_64_pc_windows_msvc` when you build, because they replace these options.
+
+The zstd crate compiles libzstd 1.6.0 with its worker threads and its dictionary trainer, and without support for the formats from before zstd 1.0.
+
+`cargo pwrs test --release` runs the Rust unit tests, builds the module, and runs `tests/Zstd.Tests.ps1` in both hosts. [How To Run The Tests](How-To-Run-The-Tests.md) describes it.
 
 ## Import the built module
+
+These commands import the module that you built, and list its cmdlets:
 
 ```powershell
 Import-Module .\target\pwrs\Zstd\Zstd.psd1
@@ -37,9 +52,9 @@ Get-Command -Module Zstd
 ```text
 CommandType     Name                                               Version    Source
 -----------     ----                                               -------    ------
-Cmdlet          Compress-Zstd                                      0.2.0      Zstd
-Cmdlet          Expand-Zstd                                        0.2.0      Zstd
-Cmdlet          New-ZstdDictionary                                 0.1.0      Zstd
+Cmdlet          Compress-Zstd                                      0.3.0      Zstd
+Cmdlet          Expand-Zstd                                        0.3.0      Zstd
+Cmdlet          New-ZstdDictionary                                 0.3.0      Zstd
 ```
 
-The same folder imports into Windows PowerShell 5.1. From here the module behaves as the installed one does, and [Getting Started](Getting-Started.md) goes on from its first command.
+You can import the same folder in Windows PowerShell 5.1. The module works in the same way as the installed one, so you can now follow [Getting Started](Getting-Started.md) from its section "Compress a file".

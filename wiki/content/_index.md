@@ -3,7 +3,7 @@ title: Zstd Wiki
 toc: false
 ---
 
-Zstandard (zstd) compression for Windows PowerShell 5.1 and PowerShell 7.4 or later, with libzstd 1.5.7 compiled into the module. `Compress-Zstd` and `Expand-Zstd` work on files and on bytes in memory, and `New-ZstdDictionary` trains dictionaries from samples. Windows PowerShell 5.1 and PowerShell 7.6 have no zstd of their own, and .NET adds it only in .NET 11.
+This module adds Zstandard (zstd) compression to Windows PowerShell 5.1 and to PowerShell 7.4 or later. `Compress-Zstd` and `Expand-Zstd` work with files and with bytes in memory, and `New-ZstdDictionary` trains dictionaries from sample files. The module contains libzstd 1.6.0. PowerShell has no zstd command of its own. .NET 11, under PowerShell 7.7, adds a zstd stream class; Windows PowerShell 5.1 and PowerShell 7.6 have neither.
 
 ```powershell
 Install-Module Zstd -Scope CurrentUser
@@ -19,24 +19,24 @@ True
 ```
 
 {{< cards >}}
-  {{< card link="docs/tutorials/" title="Tutorials" subtitle="Learning-oriented. Getting Started installs the module, compresses and expands a file, then bytes in memory." icon="academic-cap" >}}
-  {{< card link="docs/how-to/" title="How-to" subtitle="Task-oriented recipes: files, bytes, dictionaries, errors, levels and threads." icon="cog" >}}
-  {{< card link="docs/explanation/" title="Explanation" subtitle="Why the module exists, how it moves data and what that costs in memory, what a frame records, how dictionaries work." icon="book-open" >}}
-  {{< card link="docs/reference/" title="Reference" subtitle="Every cmdlet with its parameters and output types, every error id, and the platforms it has been tested on." icon="document-text" >}}
-  {{< card link="docs/building/" title="Building From Source" subtitle="The build, the module folder it writes, and the tests, for working on the module itself." icon="code" >}}
+  {{< card link="docs/tutorials/" title="Tutorials" subtitle="Start here. Install the module, compress a file and expand it." icon="academic-cap" >}}
+  {{< card link="docs/how-to/" title="How-to" subtitle="One guide for each task: files, bytes, dictionaries, errors, levels and threads." icon="cog" >}}
+  {{< card link="docs/explanation/" title="Explanation" subtitle="Why the module exists, how it reads and writes files, how much memory it uses, and how frames and dictionaries work." icon="book-open" >}}
+  {{< card link="docs/reference/" title="Reference" subtitle="Every cmdlet, parameter and error, and the platforms the module was tested on." icon="document-text" >}}
+  {{< card link="docs/building/" title="Building From Source" subtitle="How to build the module and run its tests." icon="code" >}}
 {{< /cards >}}
 
 ## Quick links
 
-- **New here?** [Getting Started](Getting-Started.md): install, compress a file, expand it.
-- **Looking up a parameter or an output type?** [Compress-Zstd](Compress-Zstd.md), [Expand-Zstd](Expand-Zstd.md) and [New-ZstdDictionary](New-ZstdDictionary.md).
-- **An error record in hand?** [Error Reference](Error-Reference.md), by the id its `FullyQualifiedErrorId` starts with, and [How To Handle Errors](How-To-Handle-Errors.md).
-- **Wondering what it costs in memory?** [Streaming And Memory](Streaming-And-Memory.md).
+- **Are you new here?** [Getting Started](Getting-Started.md) installs the module, compresses a file and expands it.
+- **Do you need a parameter or an output type?** [Compress-Zstd](Compress-Zstd.md), [Expand-Zstd](Expand-Zstd.md) and [New-ZstdDictionary](New-ZstdDictionary.md) describe them.
+- **Did you get an error?** The [Error Reference](Error-Reference.md) lists every error id, and [How To Handle Errors](How-To-Handle-Errors.md) shows how a script can handle errors.
+- **How much memory does it use?** [Streaming And Memory](Streaming-And-Memory.md) shows the measurements.
 
 ## How the examples were run
 
-Every example on these pages was run on Windows 11 Pro 10.0.26200 on an AMD Ryzen 9 7900X, in PowerShell 7.6.9 and in Windows PowerShell 5.1.26100.9711, against the module `cargo pwrs build --release` built from the code these pages describe, with PoWerRuSt 1.0.0 and cargo-pwrs 1.0.0 from crates.io. The output shown is PowerShell 7's; Windows PowerShell printed the same, apart from the differences each page names. Where a page says outside an example what a run showed, it reports a build, a test run or an end-to-end run that [Tested Platforms](Tested-Platforms.md) lists with its machine and build.
+Every example on the how-to, explanation and reference pages was run on Windows 11 Pro 10.0.26300 on an AMD Ryzen 9 7900X, in PowerShell 7.7.1 and in Windows PowerShell 5.1.26100.10248. The module was the release build from `cargo pwrs build --release`, made with PoWerRuSt 1.2.0 and cargo-pwrs 1.2.0. The output shown is from PowerShell 7. Windows PowerShell printed the same, apart from the differences that each page names. [Tested Platforms](Tested-Platforms.md) describes the other tests that these pages mention.
 
 ## License
 
-MIT, in [LICENSE](https://github.com/Variably-Constant/Zstd/blob/main/LICENSE) on the repository.
+MIT, in [LICENSE](https://github.com/Variably-Constant/Zstd/blob/main/LICENSE) in the repository.
