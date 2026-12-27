@@ -34,9 +34,9 @@ Get-Command -Module Zstd
 ```text
 CommandType     Name                                               Version    Source
 -----------     ----                                               -------    ------
-Cmdlet          Compress-Zstd                                      0.3.0      Zstd
-Cmdlet          Expand-Zstd                                        0.3.0      Zstd
-Cmdlet          New-ZstdDictionary                                 0.3.0      Zstd
+Cmdlet          Compress-Zstd                                      0.3.1      Zstd
+Cmdlet          Expand-Zstd                                        0.3.1      Zstd
+Cmdlet          New-ZstdDictionary                                 0.3.1      Zstd
 ```
 
 The examples on this page were run in order, in an empty folder, in PowerShell 7.7.1 and in Windows PowerShell 5.1. The output shown is from PowerShell 7.7. Windows PowerShell 5.1 printed the same text with different column widths.

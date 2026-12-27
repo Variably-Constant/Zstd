@@ -1,6 +1,6 @@
 [package]
 name = "zstd-pwsh"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.101"
 # The module manifest takes Author from the first of `authors`,
@@ -31,7 +31,7 @@ repository = "https://github.com/Variably-Constant/Zstd"
 company = "Variably Constant"
 copyright = "(c) 2026 Mark Newton"
 license-uri = "https://github.com/Variably-Constant/Zstd/blob/main/LICENSE"
-release-notes = "Built on libzstd 1.6.0, which fixes CVE-2026-124851, and PoWerRuSt 1.2.0. Fixes two crashes: New-ZstdDictionary on very small samples, and Compress-Zstd stopped while it uses -Threads with a dictionary. In Windows PowerShell 5.1, import it before a module built with PoWerRuSt 1.0.0 or 1.1.0; it cannot share a session with one built with 0.8.0 or earlier. PowerShell 7 is unaffected. What changed: https://github.com/Variably-Constant/Zstd/blob/main/CHANGELOG.md"
+release-notes = "The native library no longer contains file paths of the computer that built it. Built on libzstd 1.6.0, which fixes CVE-2026-124851, and PoWerRuSt 1.2.0. Fixes two crashes: New-ZstdDictionary on very small samples, and Compress-Zstd stopped while it uses -Threads with a dictionary. In Windows PowerShell 5.1, import it before a module built with PoWerRuSt 1.0.0 or 1.1.0; it cannot share a session with one built with 0.8.0 or earlier. PowerShell 7 is unaffected. What changed: https://github.com/Variably-Constant/Zstd/blob/main/CHANGELOG.md"
 icon-uri = "https://raw.githubusercontent.com/Variably-Constant/PWRS/main/assets/PWRS.png"
 # prerelease = "beta1"                     # a gallery hides it from a plain install
 # require-license-acceptance = true
@@ -81,3 +81,5 @@ memmap2 = "0.9.12"
 lto = "fat"
 codegen-units = 1
 panic = "unwind"
+# Leaves the paths of the computer that built the library out of it.
+trim-paths = "object"

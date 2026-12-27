@@ -2217,7 +2217,7 @@ pub struct CompressZstd {
     #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
     /// The files to compress. Each name is used exactly as you write it, so characters such as * and ? are not wildcards here. Files piped from Get-ChildItem or Get-Item are passed to this parameter.
-    #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, validate_not_null_or_empty)]
+    #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, value_from_pipeline_by_property_name, validate_not_null_or_empty)]
     pub literal_path: Vec<String>,
     /// Where to write the output. Without this parameter, each output is written to the folder of its input, and .zst is added to the name. If this is a folder that exists, each output is written into it under that name. Any other path is the name of one output file, which only the first input of the command can use.
     #[param(position = 1, set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
@@ -2597,7 +2597,7 @@ pub struct ExpandZstd {
     #[param(mandatory, position = 0, set = ["Path", "PathDictionary"], validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
     /// The files to expand. Each name is used exactly as you write it, so characters such as * and ? are not wildcards here. Files piped from Get-ChildItem or Get-Item are passed to this parameter.
-    #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, validate_not_null_or_empty)]
+    #[param(mandatory, set = ["LiteralPath", "LiteralPathDictionary"], literal_path, value_from_pipeline_by_property_name, validate_not_null_or_empty)]
     pub literal_path: Vec<String>,
     /// Where to write the output. Without this parameter, each output is written to the folder of its input, and .zst is removed from the name. If this is a folder that exists, each output is written into it under that name. Any other path is the name of one output file, which only the first input of the command can use.
     #[param(position = 1, set = ["Path", "LiteralPath", "PathDictionary", "LiteralPathDictionary"])]
@@ -3030,7 +3030,7 @@ pub struct NewZstdDictionary {
     #[param(mandatory, position = 0, set = "Path", validate_not_null_or_empty, supports_wildcards)]
     pub path: Vec<String>,
     /// The sample files. Each file is one sample. Each name is used exactly as you write it, so characters such as * and ? are not wildcards here. Files piped from Get-ChildItem or Get-Item are passed to this parameter.
-    #[param(mandatory, set = "LiteralPath", literal_path, validate_not_null_or_empty)]
+    #[param(mandatory, set = "LiteralPath", literal_path, value_from_pipeline_by_property_name, validate_not_null_or_empty)]
     pub literal_path: Vec<String>,
     /// The file to write the dictionary to. It cannot be a folder.
     #[param(mandatory, position = 1, validate_not_null_or_empty)]

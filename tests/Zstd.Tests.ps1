@@ -68,6 +68,34 @@ Describe 'The commands as Get-Command and Get-Help show them' {
         (Get-Help $Name -Parameter Path).globbing | Should -Be 'true'
         (Get-Help $Name -Parameter LiteralPath).globbing | Should -Be 'false'
     }
+
+    It '<Name> shows in its help that -LiteralPath takes pipeline input by property name' -ForEach @(
+        @{ Name = 'Compress-Zstd' }
+        @{ Name = 'Expand-Zstd' }
+        @{ Name = 'New-ZstdDictionary' }
+    ) {
+        @((Get-Command $Name).Parameters['LiteralPath'].Attributes | Where-Object { $_.ValueFromPipelineByPropertyName }).Count | Should -BeGreaterThan 0
+        (Get-Help $Name -Parameter LiteralPath).pipelineInput | Should -Be 'True (ByPropertyName)'
+    }
+}
+
+Describe 'The files of the module' {
+    It 'contain no path of the computer that built them' {
+        # A profile folder on Windows, Linux or macOS, and the folder of
+        # this repository. Each file is read as single-byte text and as
+        # UTF-16 from both offsets, which also finds text in a library.
+        $pattern = '(?i)[a-z]:[\\/]users[\\/][\w.-]+|/(?:home|users)/[\w.-]+/|' + [regex]::Escape((Split-Path -Parent $PSScriptRoot))
+        $found = foreach ($file in Get-ChildItem -LiteralPath $env:PWRS_MODULE -Recurse -File) {
+            $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+            foreach ($text in @(
+                    [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
+                    [System.Text.Encoding]::Unicode.GetString($bytes)
+                    [System.Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1))) {
+                foreach ($hit in [regex]::Matches($text, $pattern)) { "$($file.Name): $($hit.Value)" }
+            }
+        }
+        @($found | Sort-Object -Unique) | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Compress-Zstd and Expand-Zstd on files' {

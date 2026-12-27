@@ -10,11 +10,12 @@ This page lists the tests that were run, the computers they ran on, and the resu
 | Item | Details |
 |---|---|
 | Computer | AMD Ryzen 9 7900X with Windows 11 Pro 10.0.26300, the Visual Studio 2022 Build Tools (MSVC), and LLVM's `clang-cl` 22.1.8 on `PATH`. |
-| PowerShell versions | PowerShell 7.7.1 on .NET 11.0.1, and Windows PowerShell 5.1.26100.10248 on .NET Framework 4.8.10011. The Pester tests also ran in PowerShell 7.6.9 on .NET 10.0.14. All of them used Pester 6.2.0. |
+| PowerShell versions | PowerShell 7.7.1 on .NET 11.0.1, and Windows PowerShell 5.1.26100.10248 on .NET Framework 4.8.10011. The Pester tests also ran in PowerShell 7.6.9 on .NET 10.0.14, 7.5.13 on .NET 9.0.22 and 7.4.22 on .NET 8.0.33. All of them used Pester 6.2.0. |
 | Build | Rust 1.101.0, cargo-pwrs 1.2.0 and PoWerRuSt 1.2.0. The zstd crate 0.14.6 with zstd-safe 8.5.0 and zstd-sys 2.2.1, which contains libzstd 1.6.0. The memmap2 crate 0.9.12. The options in `.cargo/config.toml`, and no `RUSTFLAGS`. |
-| Tests | The release build and clippy reported no warnings. All 45 Rust unit tests passed. All 96 Pester tests passed in PowerShell 7.7.1, in PowerShell 7.6.9 and in Windows PowerShell 5.1. |
+| Tests | The release build and clippy reported no warnings. All 45 Rust unit tests passed. All 100 Pester tests passed in PowerShell 7.7.1, 7.6.9, 7.5.13 and 7.4.22, and in Windows PowerShell 5.1. |
 | Examples | The 110 examples on the how-to, explanation and reference pages were run in PowerShell 7.7.1 and in Windows PowerShell 5.1. The examples of a page ran in order, in a process of their own. All of them printed the output that the page shows. |
 | Output compared with 0.2.0 | This test compressed a log at levels 1 to 22 and with a raw content dictionary. It compressed `shell32.dll` at levels 1, 3, 9 and 19 and with 4 worker threads. It trained three dictionaries from files under `C:\Windows\INF`. Every output was identical to the output of version 0.2.0, which contains libzstd 1.5.7. |
+| Speed compared with 0.2.0 | This test compared this version with version 0.2.0, which contains libzstd 1.5.7. It used a log and DLLs of 64 MiB each, with bytes and with files, at levels 3 and 12 and with 8 worker threads, for 7 rounds in each host. The median ratios were 0.86 to 1.11. In each of the 24 measurements, this version was faster in some rounds and slower in others, so there is no clear difference. |
 | Import order | This test used SecureFetch 0.2.0, which is built with PoWerRuSt 1.0.0. PowerShell 7.7.1 imported both modules in either order. Windows PowerShell 5.1 imported both when Zstd was first. When SecureFetch was first, the import of Zstd failed. |
 | DLLs | The native library uses only `KERNEL32.dll`, `ntdll.dll` and `api-ms-win-core-synch-l1-2-0.dll`, which are part of Windows. LLVM's `llvm-readobj --coff-imports` listed them. |
 | Large files | `tests/LargeFile.Gate.ps1` ran in both hosts with a 5 GiB file made from the files under `C:\Windows\System32`, and with the first 1 GiB of that file. It used level 3 on the calling thread, and level 19 with 8 worker threads. Every expanded file was identical to its source. For 5 GiB, each command committed at most 1.21 times as much memory as for 1 GiB. The test allows 1.5 times. |
@@ -35,12 +36,11 @@ This was a fresh install of Windows Server 2019 Standard Evaluation 10.0.17763, 
 
 ## CI
 
-The repository's CI builds the module and runs all tests in both hosts, on an x64 and on an Arm64 Windows runner, for every branch but main. For this version, all 45 Rust unit tests and all 96 Pester tests passed on both runners, in PowerShell 7.6.11 on .NET 10.0.16 and in Windows PowerShell 5.1. The Arm64 library in the package comes from CI.
+The repository's CI builds the module and runs all tests in both hosts, on an x64 and on an Arm64 Windows runner, for every branch but main. For this version, all 45 Rust unit tests and all 100 Pester tests passed on both runners, in PowerShell 7.6.11 on .NET 10.0.16 and in Windows PowerShell 5.1. The Arm64 library in the package comes from CI.
 
 ## Not yet tested
 
-- This version on Windows Server 2019, and in PowerShell 7.4 and 7.5. Version 0.2.0 passed its Pester tests there.
-- The speed of this version.
+- This version on Windows Server 2019. Version 0.2.0 passed its Pester tests there.
 - The speed on another computer, at levels other than 3, or compared with other programs.
 - Other versions of Windows, and the large-file test on Windows Server 2019 or on Arm64.
 - A processor without the BMI2 instructions, on which libzstd uses its slower code.

@@ -86,11 +86,11 @@ The wiki's [reference pages](https://variably-constant.github.io/Zstd/docs/refer
 
 ## Tested platforms
 
-The module has 45 Rust unit tests and 96 Pester tests. All of them pass on Windows 11, in each PowerShell version in this table. On Windows Server 2019, version 0.2.0 passed its Pester tests, without the two largest ones.
+The module has 45 Rust unit tests and 100 Pester tests. All of them pass on Windows 11, in each PowerShell version in this table. On Windows Server 2019, version 0.2.0 passed its Pester tests, without the two largest ones.
 
 | Platform | PowerShell versions |
 |---|---|
-| Windows 11 Pro 10.0.26300, x64, AMD Ryzen 9 7900X | PowerShell 7.7.1 and 7.6.9, Windows PowerShell 5.1.26100.10248 |
+| Windows 11 Pro 10.0.26300, x64, AMD Ryzen 9 7900X | PowerShell 7.7.1, 7.6.9, 7.5.13 and 7.4.22, Windows PowerShell 5.1.26100.10248 |
 | Windows Server 2019 Standard Evaluation 10.0.17763, x64, without the Visual C++ Redistributable, with version 0.2.0 | PowerShell 7.6.6, Windows PowerShell 5.1.17763.2931 |
 
 The 110 examples on the wiki's how-to, explanation and reference pages were run in PowerShell 7.7.1 and in Windows PowerShell 5.1, and both printed the output shown. The large-file test compressed and expanded a 5 GiB file and a 1 GiB file in both of these hosts. Every expanded file was identical to its source. For 5 GiB, each command committed at most 1.21 times as much memory as for 1 GiB.

@@ -52,9 +52,9 @@ Get-Command -Module Zstd
 ```text
 CommandType     Name                                               Version    Source
 -----------     ----                                               -------    ------
-Cmdlet          Compress-Zstd                                      0.3.0      Zstd
-Cmdlet          Expand-Zstd                                        0.3.0      Zstd
-Cmdlet          New-ZstdDictionary                                 0.3.0      Zstd
+Cmdlet          Compress-Zstd                                      0.3.1      Zstd
+Cmdlet          Expand-Zstd                                        0.3.1      Zstd
+Cmdlet          New-ZstdDictionary                                 0.3.1      Zstd
 ```
 
 You can import the same folder in Windows PowerShell 5.1. The module works in the same way as the installed one, so you can now follow [Getting Started](Getting-Started.md) from its section "Compress a file".

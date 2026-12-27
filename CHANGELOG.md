@@ -4,6 +4,20 @@ This file lists the changes in each version of the Zstd module. Each
 release is one commit in the repository's history, so the commit log
 shows only the versions.
 
+## 0.3.1
+
+### Fixed
+
+- The native library no longer contains file paths of the computer that
+  built it.
+- The help of `-LiteralPath` now shows that the parameter accepts pipeline
+  input by property name. The parameter always accepted it.
+
+### Added
+
+- A test searches every file of the module for paths of the computer that
+  built it. It runs with every build.
+
 ## 0.3.0
 
 ### Added

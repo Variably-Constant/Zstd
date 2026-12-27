@@ -32,15 +32,15 @@ This command needs cargo-pwrs 1.2.0, which [Building From Source](Building-From-
 cargo-pwrs downloads Pester 6.2.0 the first time, so you do not have to install it. To use another copy of Pester, set the variable `PWRS_PESTER_PATH` to its path. The command stops when a test fails in one of the hosts. These are the result lines of the run:
 
 ```text
-test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.00s
-Tests Passed: 96, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
-pwrs pester host=7.7.1 pester=6.2.0 passed=96 failed=0
-Tests Passed: 96, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
-pwrs pester host=5.1.26100.10248 pester=6.2.0 passed=96 failed=0
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.96s
+Tests Passed: 100, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
+pwrs pester host=7.7.1 pester=6.2.0 passed=100 failed=0
+Tests Passed: 100, Failed: 0, Skipped: 0, Inconclusive: 0, NotRun: 0
+pwrs pester host=5.1.26100.10248 pester=6.2.0 passed=100 failed=0
 pwrs: surface check: every cmdlet ran, every pipeline parameter took a record, every ShouldProcess cmdlet called should_process
 ```
 
-Four of the Pester tests stop a command while it runs. They stop `Compress-Zstd` on a file, `Compress-Zstd -Force` on a destination that exists, `Expand-Zstd` on a file, and `New-ZstdDictionary` while it trains. Each test checks that no partial output is left. The test with `-Force` also checks that the old file has not changed.
+Four of the Pester tests stop a command while it runs. They stop `Compress-Zstd` on a file, `Compress-Zstd -Force` on a destination that exists, `Expand-Zstd` on a file, and `New-ZstdDictionary` while it trains. Each test checks that no partial output is left. The test with `-Force` also checks that the old file has not changed. Another test searches every file of the module for paths of the computer that built it.
 
 ## The large-file check
 
